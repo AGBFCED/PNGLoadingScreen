@@ -131,18 +131,26 @@ struct Background {
             deferred->ClearRenderTargetView(s.view.Get(), black);
         }
         D3D11_VIEWPORT vp{(w - dw) / 2, (h - dh) / 2, dw, dh, 0, 1};
+        auto commands = quad(s.view.Get(), resource.Get(), vp, nullptr);
+        if (!commands) return false;
+        context->ExecuteCommandList(commands.Get(), TRUE);
+        return true;
+    }
+
+    ComPtr<ID3D11CommandList> quad(ID3D11RenderTargetView* target, ID3D11ShaderResourceView* image,
+                                  const D3D11_VIEWPORT& vp, ID3D11BlendState* blend) {
         deferred->RSSetViewports(1, &vp);
-        deferred->OMSetRenderTargets(1, s.view.GetAddressOf(), nullptr);
+        deferred->OMSetRenderTargets(1, &target, nullptr);
+        deferred->OMSetBlendState(blend, nullptr, 0xffffffff);
         deferred->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         deferred->VSSetShader(vertex.Get(), nullptr, 0);
         deferred->PSSetShader(pixel.Get(), nullptr, 0);
         deferred->PSSetSamplers(0, 1, sampler.GetAddressOf());
-        deferred->PSSetShaderResources(0, 1, resource.GetAddressOf());
+        deferred->PSSetShaderResources(0, 1, &image);
         deferred->Draw(3, 0);
         ComPtr<ID3D11CommandList> commands;
-        if (FAILED(deferred->FinishCommandList(FALSE, &commands))) return false;
-        context->ExecuteCommandList(commands.Get(), TRUE);
-        return true;
+        if (FAILED(deferred->FinishCommandList(FALSE, &commands))) return {};
+        return commands;
     }
 };
 }

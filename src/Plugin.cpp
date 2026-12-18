@@ -3,6 +3,7 @@
 #include "Skyrim.h"
 #include "Tooltips.h"
 #include "LoadingText.h"
+#include "TooltipOverlay.h"
 #include <ShlObj.h>
 #include <algorithm>
 #include <atomic>
@@ -40,7 +41,7 @@ void startLog() {
     logPath = dir / LR"(My Games\Skyrim Special Edition\SKSE\PNGLoadingScreen.log)";
     FILE* out = nullptr;
     if (!_wfopen_s(&out, logPath.c_str(), L"wb") && out) std::fclose(out);
-    log("PNGLoadingScreen 0.5.0 / SE 1.5.97");
+    log("PNGLoadingScreen 0.6.0 / SE 1.5.97");
 }
 
 // Install only if the slot is unchanged. Chain earlier menu hooks.
@@ -70,6 +71,15 @@ struct Player final : se::Sink {
     uint64_t lastChoice = 0;
     bool customScreen = false;
     Tooltips tips;
+    TooltipOverlay overlay;
+    bool useOverlay = true;
+    bool overlayFailed = false;
+    std::atomic<uint64_t> submissions{0};
+    struct Caption {
+        ComPtr<ID3D11CommandList> commands;
+        uint64_t id{};
+        bool masked{};
+    };
     const char* selectedTip = nullptr;
     bool tipReported = false;
     se::ReleaseValue releaseValue{};
@@ -101,7 +111,8 @@ struct Player final : se::Sink {
             if (event->opening) log("Loading Menu open");
             else {
                 animation.stop();
-                log("Loading Menu closed. Background draws: %llu", frames.exchange(0));
+                log("Loading Menu closed. Background draws: %llu. Tooltip overlay submissions: %llu",
+                    frames.exchange(0), submissions.exchange(0));
                 ++sequence;
             }
         }
@@ -146,6 +157,8 @@ struct Player final : se::Sink {
 
     bool initialize(IDXGISwapChain* swap, const Options& options) {
         rendering = options.rendering;
+        useOverlay = options.tooltipOverlay;
+        log("TooltipRenderer=%s", useOverlay ? "OVERLAY" : "NATIVE");
         customScreenChance = options.customScreenChance;
         releaseValue = reinterpret_cast<se::ReleaseValue>(
             reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr)) + se::releaseManaged);
@@ -173,6 +186,7 @@ struct Player final : se::Sink {
         lastChoice = id;
         selectedTip = nullptr;
         tipReported = false;
+        overlayFailed = false;
         customScreen = true;
         if (rendering == Rendering::random) {
             const int roll = std::uniform_int_distribution<int>(1, 100)(screenRandom);
@@ -183,7 +197,7 @@ struct Player final : se::Sink {
         return customScreen;
     }
 
-    void display(void* menu, se::LoadingText& text) noexcept {
+    void display(void* menu, se::LoadingText& text, Caption& caption) noexcept {
         if (!inSession.load() || !open.load()) return;
         try {
             const auto id = sequence.load();
@@ -217,16 +231,29 @@ struct Player final : se::Sink {
                 animation.stop();
                 return;
             }
-            // Release all render target references before the original movie runs.
+            // Keep this frame's UI target only until the caption is submitted.
             auto surface = background.destination();
             const bool painted = background.paint(surface);
             if (painted) ++frames;
             if (painted && selectedTip) {
-                const bool applied = text.show(menu, selectedTip);
-                if (!tipReported && applied) {
-                    log("Applied custom loading text.");
-                    tipReported = true;
-                } else if (!applied && first) log("Loading text field not ready. Retrying.");
+                if (useOverlay && !overlayFailed) {
+                    caption.commands = overlay.record(background, surface, selectedTip);
+                    if (caption.commands) {
+                        caption.id = id;
+                        caption.masked = text.show(menu, " ");
+                    } else {
+                        overlayFailed = true;
+                        tipReported = false;
+                        log("Tooltip overlay unavailable. Using native field for this load.");
+                    }
+                }
+                if (!caption.commands) {
+                    const bool applied = text.show(menu, selectedTip);
+                    if (!tipReported && applied) {
+                        log("Native tooltip field write accepted. Visibility unknown.");
+                        tipReported = true;
+                    } else if (!applied && first) log("Loading text field not ready. Retrying.");
+                }
             }
             if (first || previous != surface.size) {
                 previous = surface.size;
@@ -238,15 +265,30 @@ struct Player final : se::Sink {
             if (first) prefetch();
         } catch (...) { log("Background unavailable. Drawing original loading UI."); }
     }
+
+    void finish(const Caption& caption) noexcept {
+        if (!caption.commands || !open.load() || !inSession.load() || sequence.load() != caption.id) return;
+        background.context->ExecuteCommandList(caption.commands.Get(), TRUE);
+        ++submissions;
+        if (!tipReported) {
+            log("Tooltip overlay submitted after UI at %ux%u. Native field: %s.",
+                previous.width, previous.height, caption.masked ? "masked" : "unavailable");
+            tipReported = true;
+        }
+    }
 };
 
 // SKSE keeps the DLL, event sink and hook for the entire game process.
 std::atomic<Player*> active{};
 void onDisplay(void* menu) {
     auto player = active.load();
-    se::LoadingText text(player ? player->releaseValue : nullptr);
-    if (player) player->display(menu, text);
-    displayOriginal.load()(menu);
+    Player::Caption caption;
+    {
+        se::LoadingText text(player ? player->releaseValue : nullptr);
+        if (player) player->display(menu, text, caption);
+        displayOriginal.load()(menu);
+    }
+    if (player) player->finish(caption);
 }
 
 bool activate(IDXGISwapChain* chain, const Options& options, void* dispatcher,
@@ -317,7 +359,7 @@ void message(se::Message* msg) noexcept {
 
 extern "C" __declspec(dllexport) bool SKSEPlugin_Query(const se::Interface* skse, se::PluginInfo* info) {
     if (!skse || !info) return false;
-    *info = {1, "PNGLoadingScreen", 0x00000500};
+    *info = {1, "PNGLoadingScreen", 0x00000600};
     return !skse->isEditor && skse->game == se::runtime;
 }
 

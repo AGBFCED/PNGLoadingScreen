@@ -48,6 +48,11 @@ Options readOptions(const fs::path& data) {
         auto key = trim(line.substr(0, i));
         auto value = trim(line.substr(i + 1));
         if (!_stricmp(key.c_str(), "Enabled")) out.enabled = toggle(value);
+        if (!_stricmp(key.c_str(), "TooltipRenderer")) {
+            if (!_stricmp(value.c_str(), "native")) out.tooltipOverlay = false;
+            else if (!_stricmp(value.c_str(), "overlay")) out.tooltipOverlay = true;
+            else throw std::runtime_error("TooltipRenderer must be OVERLAY or NATIVE");
+        }
         if (!_stricmp(key.c_str(), "MinimizeRendering")) {
             if (!_stricmp(value.c_str(), "random")) out.rendering = Rendering::random;
             else out.rendering = toggle(value) ? Rendering::minimize : Rendering::full;

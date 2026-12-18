@@ -1,11 +1,11 @@
-# PNG Loading Screen 0.5.0
+# PNG Loading Screen 0.6.0
 
 Skyrim SE 1.5.97.0과 SKSE64 2.0.20용 Windows x64 플러그인입니다. ESP, ESL, 추가 SWF, Address Library가 필요하지 않습니다. AE 1.6.x, VR, 구판 Skyrim에는 설치하지 마세요.
 
 ## MO2 설치와 업데이트
 
 1. 게임을 종료합니다. 기존 이미지와 직접 편집한 `Tooltips.xml`은 먼저 별도 폴더에 보관하세요. 같은 이름의 XML은 병합 설치 때 덮어쓸 수 있습니다.
-2. 기존 사용자라면 MO2에서 [업데이트 ZIP](dist/PNGLoadingScreen-SE-1.5.97-v0.5.0-Update.zip)을 기존 모드에 **병합**하세요. 이 ZIP은 DLL과 INI만 갱신합니다. 기존 이미지와 XML을 보존하려면 교체 설치를 피하세요. 직접 수정한 INI 설정은 다시 반영해야 합니다. 처음 설치할 때만 [전체 ZIP](dist/PNGLoadingScreen-SE-1.5.97-v0.5.0.zip)을 사용하세요.
+2. 기존 사용자라면 MO2에서 [업데이트 ZIP](dist/PNGLoadingScreen-SE-1.5.97-v0.6.0-Update.zip)을 기존 모드에 **병합**하세요. 이 ZIP은 DLL만 갱신합니다. **교체**를 선택하면 기존 이미지, INI, XML이 사라질 수 있습니다. 구버전 INI에 새 설정이 없어도 오버레이가 켜집니다. 처음 설치할 때만 [전체 ZIP](dist/PNGLoadingScreen-SE-1.5.97-v0.6.0.zip)을 사용하세요.
 3. MO2에서 모드 폴더를 열고 아래 경로에 이미지를 넣습니다. 기존 `Images\001.png`는 `Images\QHD\001.png`로 복사하세요. 루트에 남은 파일은 읽지 않습니다.
 4. SKSE로 실행하고 저장 불러오기, 실내외 이동, 빠른 이동을 확인합니다. 설정이나 이미지 목록을 바꾼 후에는 게임을 다시 시작하세요.
 
@@ -42,9 +42,10 @@ MO2에서 설치한 모드의 `SKSE\Plugins\PNGLoadingScreen\Tooltips.xml`을 UT
 - `001`이 선택되면 50% 확률로 커스텀 문구가 나옵니다. 이때 두 문구 중 하나를 동일한 확률로 고릅니다. 나머지 50%에는 게임의 기존 설명이 나옵니다. 한 로딩 동안 추첨은 한 번만 합니다.
 - `002`처럼 개별 확률을 생략하면 `Tooltips`의 공통 확률을 사용합니다. 공통 확률도 생략하면 100입니다. 설치용 예시에는 001번만 활성화되어 있습니다.
 - `chance`에는 % 기호 없이 0~100의 정수를 씁니다. 0은 기본 설명만, 100은 커스텀 문구만 표시합니다. 다른 번호를 추가할 때는 별도의 `Image`를 만드세요. 한 번호에 여러 문구를 넣으려면 같은 `Image` 안에 `Tip`을 추가합니다.
-- `&`는 `&amp;`, `<`는 `&lt;`로 적습니다. XML은 1MiB 이하의 일반 텍스트만 지원하며 DTD와 외부 엔티티는 허용하지 않습니다. 기존 설명 칸의 글꼴과 폭에 맞게 짧은 문구를 권장합니다.
+- `&`는 `&amp;`, `<`는 `&lt;`로 적습니다. XML은 1MiB 이하의 일반 텍스트만 지원하며 DTD와 외부 엔티티는 허용하지 않습니다. 화면에 맞춰 최대 세 줄까지 줄바꿈하며, 긴 문구는 생략될 수 있습니다.
 - 파일이 없거나 XML 형식이 깨지면 기본 설명을 유지합니다. 해당 번호가 없거나 문구가 비었거나 개별 확률이 범위를 벗어난 경우에도 기본 설명을 유지합니다. 이미지 표시는 계속 동작합니다.
-- 기존 로딩 메뉴가 그려질 때만 하단 텍스트를 바꾸고 직후에 원래 값을 복원합니다. 레벨과 위치 표시는 그대로 유지됩니다. UI 모드가 해당 텍스트 칸을 숨기거나 경로를 바꾼 경우 커스텀 문구가 표시되지 않을 수 있습니다.
+- 기본값인 `TooltipRenderer=OVERLAY`에서는 커스텀 문구가 뽑히면 로딩 UI가 그려진 뒤 하단 중앙에 한글을 지원하는 별도 자막을 그립니다. 기존 설명 칸에 접근할 수 있으면 그 프레임에만 비우고 원래 값을 복원합니다. 설명 칸이 없어도 자막은 그립니다. 이 경우 다른 모드의 설명이 함께 보일 수 있습니다. 레벨, 위치, 로딩 아이콘은 변경하지 않습니다.
+- INI의 `[General]`에 `TooltipRenderer=NATIVE`를 넣으면 기존 UI의 글꼴과 효과를 사용하는 구버전 방식으로 돌아갑니다. UI가 설명을 숨기거나 페이드 처리하면 문구가 안 보일 수 있습니다. 오버레이를 준비하지 못해도 해당 로딩 동안 이 방식으로 전환합니다.
 
 ## 설정
 
@@ -55,6 +56,7 @@ MO2에서 설치한 모드의 `SKSE\Plugins\PNGLoadingScreen\Tooltips.xml`을 UT
 Enabled=ON
 MinimizeRendering=RANDOM
 CustomScreenChance=50
+TooltipRenderer=OVERLAY
 Resolution=QHD
 ImageDirectory=SKSE\Plugins\PNGLoadingScreen\Images
 ```
@@ -64,7 +66,7 @@ ImageDirectory=SKSE\Plugins\PNGLoadingScreen\Images
 - `CustomScreenChance`는 RANDOM에서만 사용하며 0~100 사이의 정수를 입력합니다. 0은 항상 기존 화면, 50은 각각 절반, 100은 항상 커스텀 화면입니다.
 - `MinimizeRendering=ON`은 항상 커스텀 화면을 표시하고 메모리에서 로딩 레코드의 3D 모델 참조를 해제합니다. `OFF`는 항상 커스텀 화면을 표시하되 모델 처리를 유지합니다. 구버전 INI의 ON/OFF 값도 그대로 지원합니다.
 - 커스텀 화면에서만 XML 확률로 툴팁을 따로 추첨합니다. 예를 들어 화면 확률이 50%이고 모든 이미지의 개별 문구 확률이 50%이면 전체 로딩 중 커스텀 문구가 뽑힐 확률은 25%입니다. 커스텀 화면에서 항상 해당 문구를 보려면 각 `Image`에 `chance="100"`을 지정하세요. 원래 화면에는 이 XML이 적용되지 않습니다.
-- 커스텀 배경은 네이티브 로딩 메뉴의 레벨, 진행도, 설명보다 먼저 그립니다. 설명의 페이드와 위치 표시 여부는 게임 및 설치한 UI 모드가 결정합니다.
+- 커스텀 배경은 네이티브 로딩 메뉴의 레벨, 진행도, 설명보다 먼저 그립니다. 게임 기본 설명의 페이드와 위치는 설치한 UI 모드의 설정을 따릅니다.
 - `ImageDirectory`는 게임 Data 기준 경로나 절대 경로입니다. QHD 또는 FHD 부분은 DLL이 덧붙입니다.
 
 ## 표시 시점과 호환성
@@ -77,8 +79,9 @@ SSE Display Tweaks에서 로딩 레코드를 모두 차단하면 게임이 표�
 
 로그는 `문서\My Games\Skyrim Special Edition\SKSE\PNGLoadingScreen.log`에 생성됩니다.
 
-- RANDOM 모드의 `Screen: game`은 기존 화면, `Screen: custom`은 커스텀 화면을 뜻합니다. `roll`이 `custom chance` 이하이면 커스텀을 선택합니다. 로그의 `Tooltips.xml` 항목에서 설정을 읽은 번호 수를 확인하세요. `Tooltip for 001.png: custom`은 추첨 성공, `Applied custom loading text.`는 UI 필드 적용 성공을 뜻합니다. `game`이면 원래 설명을 유지합니다.
-- 버전 0.5.0, 선택한 폴더, 내부 버퍼 크기와 `Active.`를 확인합니다.
+- RANDOM 모드의 `Screen: game`은 기존 화면, `Screen: custom`은 커스텀 화면을 뜻합니다. `roll`이 `custom chance` 이하이면 커스텀을 선택합니다. 로그의 `Tooltips.xml` 항목에서 설정을 읽은 번호 수를 확인하세요. 기록이 `Tooltip for 001.png: custom`이면 커스텀 문구가 뽑혔고 `game`이면 기본 설명을 유지합니다.
+- `Tooltip overlay submitted after UI`는 UI 처리 후 자막 그리기 명령을 제출했다는 뜻입니다. 로딩 종료 시 `Tooltip overlay submissions`로 횟수를 확인합니다. `Native field: unavailable`은 기본 설명을 가릴 수 없었다는 뜻입니다. `Native tooltip field write accepted`는 게임 UI가 문구 변경 요청을 받았다는 뜻이며, 두 방식 모두 실제 모니터에서의 가시성은 별도로 확인해야 합니다.
+- 버전 0.6.0, 선택한 폴더, 내부 버퍼 크기와 `Active.`를 확인합니다.
 - `SKSE PreLoadGame`은 저장 불러오기 알림이고 `Loading Menu open`은 메뉴 열림 알림입니다. `Drew ... before UI`는 배경 그리기를 제출한 시점입니다. 실제 모니터에 표시된 시점까지 측정하지는 않습니다.
 - 로딩 종료 시 `Background draws`에 그리기 횟수가 기록됩니다. 캐릭터를 불러오기 전이나 기존 화면이 선택된 경우에는 0이 정상입니다. `No PNG/GIF in slots 001..100`은 선택한 폴더에 허용된 파일명이 없다는 뜻입니다.
 - 일반적인 GPU 크기 조절을 사용할 수 없는 장치에서는 Windows WIC로 내부 버퍼에 맞추며 해상도 변경 후 재시작이 필요할 수 있습니다.
@@ -93,6 +96,6 @@ SSE Display Tweaks에서 로딩 레코드를 모두 차단하면 게임이 표�
 
 Visual Studio 2022 C++ 데스크톱 개발 도구, Windows SDK의 fxc.exe, Windows tar.exe가 필요합니다. 프로젝트 루트에서 `.\build.cmd`를 실행하면 셰이더와 DLL을 빌드하고 ON, OFF, RANDOM 테스트를 통과한 후 전체 ZIP과 업데이트 ZIP을 만듭니다. `.\build.cmd compile`은 빌드만 합니다.
 
-테스트는 한국어 XML 읽기, 0/50/100% 확률 추첨, 모의 Scaleform 텍스트 표시와 복원, 캐릭터 로드 전후 표시, 실패 및 메인 메뉴 복귀, GIF 프레임 합성과 재생, DLL 버전, 번호 제한, 무작위 선택 시 연속 중복 방지, Direct3D 11 WARP 버퍼의 PNG와 모의 UI 그리기 순서, 1706×960 내부 버퍼와 QHD 출력, FHD, 렌더링 상태 복구, 크기 변경을 확인합니다. `.\build\Tests.exe image "파일 경로"`로 QHD PNG의 GPU 출력과 직접 복사 경로를 검사할 수 있습니다. 실제 게임에서의 UI와 로딩 시점은 별도 확인이 필요합니다. [GFxMovie 변수 접근 방식](https://ng.commonlib.dev/GFxMovie_8h_source.html)과 로컬 SKSE의 ScaleformValue.h를 참고했습니다.
+테스트는 한국어 XML 읽기, 0/50/100% 확률 추첨, 모의 Scaleform 텍스트 표시와 복원, 하단을 덮는 UI와 설명 칸이 없는 경우의 연속 로딩 자막 픽셀, 캐릭터 로드 전후 표시, 실패 및 메인 메뉴 복귀, GIF 프레임 합성과 재생, DLL 버전, 번호 제한, 무작위 선택 시 연속 중복 방지, Direct3D 11 WARP 버퍼의 PNG와 모의 UI 그리기 순서, 1706×960 내부 버퍼와 QHD 출력, FHD, 렌더링 상태 복구, 크기 변경을 확인합니다. `.\build\Tests.exe image "파일 경로"`로 QHD PNG의 GPU 출력과 직접 복사 경로를 검사할 수 있습니다. 명령 끝에 `Tooltips.xml` 경로를 추가하면 선택한 PNG 번호에 등록된 모든 문구를 QHD 모의 화면에서 검사합니다. 실제 게임에서의 UI와 로딩 시점은 별도 확인이 필요합니다. [GFxMovie 변수 접근 방식](https://ng.commonlib.dev/GFxMovie_8h_source.html)과 로컬 SKSE의 ScaleformValue.h를 참고했습니다.
 
 게임 구조는 로컬 SKSE64 2.0.20 헤더와 Skyrim SE 1.5.97 실행 파일을 기준으로 작성했습니다. [IMenu](https://ng.commonlib.dev/IMenu_8h_source.html), [TESLoadScreen](https://ng.commonlib.dev/TESLoadScreen_8h_source.html), [Renderer](https://ng.commonlib.dev/Renderer_8h_source.html), [SSE Display Tweaks 렌더링 코드](https://github.com/SlavicPotato/SSEDisplayTweaks/blob/master/SSETweaks/render.cpp)를 참고했습니다. [SKSE 저장 및 로드 알림](https://github.com/ianpatt/skse64/blob/master/skse64/Hooks_SaveLoad.cpp)과 [WIC GIF 메타데이터](https://learn.microsoft.com/en-us/windows/win32/wic/-wic-native-image-format-metadata-queries)도 확인했습니다.

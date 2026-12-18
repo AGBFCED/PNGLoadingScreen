@@ -145,6 +145,13 @@ void vanilla(void* value) {
     if (auto movie = static_cast<Movie*>(value)) {
         movie->view->rendered = movie->view->visible;
         if (!movie->target) return;
+        // Simulate a menu that paints over the entire caption area, even
+        // when its own text field was writable but faded out.
+        D3D11_TEXTURE2D_DESC d{};
+        movie->target->GetDesc(&d);
+        D3D11_BOX band{0, d.Height * 3 / 4, 0, d.Width, d.Height, 1};
+        std::vector<unsigned> dark(size_t(d.Width) * (d.Height - band.top), 0xff000000);
+        movie->context->UpdateSubresource(movie->target, 0, &band, dark.data(), d.Width * 4, 0);
         // A simulated level-meter pixel, drawn by the original movie callback.
         const unsigned green = 0xff00ff00u;
         D3D11_BOX box{1, 1, 0, 2, 2, 1};
@@ -170,7 +177,7 @@ void checkExports() {
     static se::Messaging bus{2, listen};
     se::Interface api{0, se::runtime, 0, 0, [](se::u32 id) -> void* { return id == 5 ? &bus : nullptr; },
                       []() { return 7u; }};
-    CHECK(query(&api, &info) && load(&api) && info.infoVersion == 1 && info.version == 0x500);
+    CHECK(query(&api, &info) && load(&api) && info.infoVersion == 1 && info.version == 0x600);
     api.game = 0x01064920;
     CHECK(!query(&api, &info) && !load(&api));
     api.game = se::runtime;
@@ -225,7 +232,8 @@ Options checkImages(bool minimize) {
     return opt;
 }
 
-void checkPixels(ID3D11Device* device, ID3D11DeviceContext* context, ID3D11Texture2D* buffer) {
+void checkPixels(ID3D11Device* device, ID3D11DeviceContext* context, ID3D11Texture2D* buffer,
+                 bool overlay, bool png = true, bool fixtureImage = true) {
     ComPtr<ID3D11Texture2D> staging;
     D3D11_TEXTURE2D_DESC read{};
     buffer->GetDesc(&read);
@@ -238,13 +246,25 @@ void checkPixels(ID3D11Device* device, ID3D11DeviceContext* context, ID3D11Textu
     CHECK(SUCCEEDED(context->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &map)));
     auto top = static_cast<unsigned*>(map.pData);
     auto middle = top + (map.RowPitch / 4) * (read.Height / 2);
-    CHECK(top[0] == 0xff000000);
+    if (fixtureImage) CHECK(top[0] == 0xff000000);
     CHECK(top[map.RowPitch / 4 + 1] == 0xff00ff00);
-    CHECK(middle[0] == 0xff0000ff && middle[read.Width - 1] == 0xff000000);
+    if (png) CHECK(middle[0] == 0xff0000ff && middle[read.Width - 1] == 0xff000000);
+    unsigned bright = 0;
+    for (UINT y = read.Height * 3 / 4; y < read.Height; ++y) {
+        auto row = top + (map.RowPitch / 4) * y;
+        for (UINT x = 0; x < read.Width; ++x) {
+            if ((row[x] & 255) > 175 && ((row[x] >> 8) & 255) > 175 && ((row[x] >> 16) & 255) > 175) {
+                CHECK(x > read.Width / 5 && x < read.Width * 4 / 5);
+                ++bright;
+            }
+        }
+    }
+    CHECK(overlay ? bright > 30 : bright == 0);
+    std::printf("Caption readback %ux%u: %u bright pixels\n", read.Width, read.Height, bright);
     context->Unmap(staging.Get(), 0);
 }
 
-void checkRenderer(Options opt, const fs::path& realPNG = {}) {
+void checkRenderer(Options opt, const fs::path& realPNG = {}, const fs::path& xml = {}) {
     ComPtr<ID3D11Device> device;
     ComPtr<ID3D11DeviceContext> context;
     CHECK(SUCCEEDED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0,
@@ -268,6 +288,37 @@ void checkRenderer(Options opt, const fs::path& realPNG = {}) {
         auto surface = bg.destination();
         CHECK(bg.paint(surface));
         CHECK(surface.size.width == 1706 && surface.size.height == 960);
+        if (!xml.empty()) {
+            Tooltips tips;
+            CHECK(tips.load(xml));
+            int slot = std::stoi(realPNG.stem().wstring());
+            CHECK(slot > 0 && slot <= 100 && !tips.entries[slot].lines.empty());
+            D3D11_TEXTURE2D_DESC d{};
+            surface.buffer->GetDesc(&d);
+            d.Width = 2560;
+            d.Height = 1440;
+            d.BindFlags = D3D11_BIND_RENDER_TARGET;
+            d.MiscFlags = 0;
+            ComPtr<ID3D11Texture2D> ui;
+            ComPtr<ID3D11RenderTargetView> view;
+            CHECK(SUCCEEDED(device->CreateTexture2D(&d, nullptr, &ui)));
+            CHECK(SUCCEEDED(device->CreateRenderTargetView(ui.Get(), nullptr, &view)));
+            context->OMSetRenderTargets(1, view.GetAddressOf(), nullptr);
+            MovieView hidden{};
+            Movie movie{context.Get(), ui.Get(), &hidden};
+            TooltipOverlay overlay;
+            for (auto& line : tips.entries[slot].lines) {
+                auto output = bg.destination();
+                CHECK(output.bound && bg.paint(output));
+                auto commands = overlay.record(bg, output, line.c_str());
+                CHECK(commands);
+                vanilla(&movie);
+                context->ExecuteCommandList(commands.Get(), TRUE);
+                checkPixels(device.Get(), context.Get(), ui.Get(), true, false, false);
+            }
+            context->OMSetRenderTargets(0, nullptr, nullptr);
+            std::printf("PASS: slot %03d, %zu XML captions on QHD output\n", slot, tips.entries[slot].lines.size());
+        }
         bg.canScale = false;
         bg.source = surface.size;
         CHECK(bg.upload(decode(realPNG, bg.source)));
@@ -352,11 +403,11 @@ void checkRenderer(Options opt, const fs::path& realPNG = {}) {
                 CHECK(player->frames == 3 && view.rendered != "default");
                 CHECK(prior.empty() || prior != player->current);
                 prior = player->current;
-                checkPixels(device.Get(), context.Get(), buffer.Get());
+                checkPixels(device.Get(), context.Get(), buffer.Get(), opt.tooltipOverlay);
                 wait();
             } else {
                 ++native;
-                CHECK(!player->frames && view.rendered == "default" && !player->selectedTip);
+                CHECK(!player->frames && !player->submissions && view.rendered == "default" && !player->selectedTip);
                 CHECK(player->tipRandom == tipBefore && player->current == imageBefore);
                 CHECK(player->lastDraw == previousDraw);
                 context->CopyResource(staging.Get(), buffer.Get());
@@ -392,10 +443,12 @@ void checkRenderer(Options opt, const fs::path& realPNG = {}) {
         draws = 0;
         display(&movie);
         CHECK(player->frames == 1 && draws == 1);
-        CHECK(view.rendered == (player->current.stem() == "001" ? "한글 & 문구" : "다른 설명"));
+        CHECK(view.rendered == (opt.tooltipOverlay ? " " :
+                                player->current.stem() == "001" ? "한글 & 문구" : "다른 설명"));
+        CHECK(player->submissions == (opt.tooltipOverlay ? 1u : 0u));
         CHECK(view.visible == "default" && view.releases == 1);
         const auto rngAfterDraw = player->tipRandom;
-        checkPixels(device.Get(), context.Get(), buffer.Get());
+        checkPixels(device.Get(), context.Get(), buffer.Get(), opt.tooltipOverlay);
         first = player->current;
         send("Loading Menu", true);
         send("Loading Menu", true);
@@ -417,7 +470,7 @@ void checkRenderer(Options opt, const fs::path& realPNG = {}) {
         movie.target = ui.Get();
         display(&movie);
         CHECK(player->previous.width == d.Width);
-        checkPixels(device.Get(), context.Get(), ui.Get());
+        checkPixels(device.Get(), context.Get(), ui.Get(), opt.tooltipOverlay);
         // A scaled draw into a bound target must preserve the game's pipeline.
         rtv.Reset();
         CHECK(SUCCEEDED(device->CreateRenderTargetView(buffer.Get(), nullptr, &rtv)));
@@ -431,19 +484,19 @@ void checkRenderer(Options opt, const fs::path& realPNG = {}) {
         ComPtr<ID3D11RenderTargetView> after;
         context->OMGetRenderTargets(1, &after, nullptr);
         CHECK(after.Get() == rtv.Get());
-        checkPixels(device.Get(), context.Get(), buffer.Get());
+        checkPixels(device.Get(), context.Get(), buffer.Get(), opt.tooltipOverlay);
         context->OMSetRenderTargets(0, nullptr, nullptr);
     }
     wait();
     send("Loading Menu", false);
-    CHECK(!player->open && !player->frames && player->sequence == 3);
+    CHECK(!player->open && !player->frames && !player->submissions && player->sequence == 3);
     notifySKSE(se::postLoadGame, reinterpret_cast<void*>(1));
     CHECK(SUCCEEDED(chain->ResizeBuffers(2, 1280, 720, DXGI_FORMAT_UNKNOWN, 0)));
     player->tips.entries[1].chance = player->tips.entries[100].chance = 0;
     Movie textOnly{nullptr, nullptr, &view};
     send("Loading Menu", true);
     display(&textOnly);
-    CHECK(view.rendered == "default" && view.releases == 4);
+    CHECK(view.rendered == "default" && view.releases == 4 && !player->submissions);
     CHECK(player->frames == 1 && first != player->current && player->previous.width == 1280);
     CHECK(draws == 5);
     wait();
@@ -475,9 +528,13 @@ void checkRenderer(Options opt, const fs::path& realPNG = {}) {
     player->files.clear();
     notifySKSE(se::preLoadGame);
     send("Loading Menu", true);
+    ComPtr<ID3D11Texture2D> resized;
+    CHECK(SUCCEEDED(chain->GetBuffer(0, IID_PPV_ARGS(&resized))));
+    Movie animated{context.Get(), resized.Get(), &view};
     view.ready = false;
-    display(&textOnly);
-    CHECK(view.rendered == "default" && !player->tipReported);
+    display(&animated);
+    CHECK(view.rendered == "default" && player->tipReported == opt.tooltipOverlay);
+    checkPixels(device.Get(), context.Get(), resized.Get(), opt.tooltipOverlay, false);
     view.ready = true;
     CHECK(player->gifStart.delayMs == 80 && player->background.content.width == 2);
     CHECK(player->animation.poll(0).pixels.empty());
@@ -487,8 +544,9 @@ void checkRenderer(Options opt, const fs::path& realPNG = {}) {
         next = player->animation.poll(GetTickCount64());
     }
     CHECK(next.delayMs == 50 && player->background.update(next));
-    display(&textOnly);
-    CHECK(view.rendered == "GIF 설명" && view.visible == "default" && player->tipReported);
+    display(&animated);
+    CHECK(view.rendered == (opt.tooltipOverlay ? " " : "GIF 설명") && view.visible == "default" && player->tipReported);
+    checkPixels(device.Get(), context.Get(), resized.Get(), opt.tooltipOverlay, false);
     CHECK(player->frames == 2);
     send("Loading Menu", false);
     CHECK(player->animation.poll(UINT64_MAX).pixels.empty());
@@ -496,12 +554,34 @@ void checkRenderer(Options opt, const fs::path& realPNG = {}) {
     display(nullptr);
     CHECK(player->frames == 1 && player->animation.poll(0).pixels.empty());
     send("Loading Menu", false);
+    for (int i = 0; i < 4; ++i) {
+        view.ready = (i % 2 == 0);
+        send("Loading Menu", true);
+        display(&animated);
+        display(&animated);
+        CHECK(player->submissions == (opt.tooltipOverlay ? 2u : 0u));
+        checkPixels(device.Get(), context.Get(), resized.Get(), opt.tooltipOverlay, false);
+        send("Loading Menu", false);
+    }
+    if (opt.tooltipOverlay) {
+        view.ready = true;
+        player->background.canScale = false;
+        // Simulate a direct-copy only device.
+        auto& bg = player->background;
+        bg.source = describe(resized.Get());
+        CHECK(bg.upload(decode(first, bg.source)));
+        player->gifStart = {};
+        send("Loading Menu", true);
+        display(&animated);
+        CHECK(player->overlayFailed && !player->submissions && view.rendered == "GIF 설명");
+        send("Loading Menu", false);
+    }
 }
 }
 
 int wmain(int argc, wchar_t** argv) {
-    if (argc == 3 && !wcscmp(argv[1], L"image")) {
-        checkRenderer(Options{}, argv[2]);
+    if ((argc == 3 || argc == 4) && !wcscmp(argv[1], L"image")) {
+        checkRenderer(Options{}, argv[2], argc == 4 ? argv[3] : L"");
         return 0;
     }
     CHECK(argc == 2);
@@ -526,6 +606,14 @@ int wmain(int argc, wchar_t** argv) {
         checkRenderer(opt);
         return 0;
     }
-    checkRenderer(checkImages(!wcscmp(argv[1], L"on")));
+    auto options = checkImages(wcscmp(argv[1], L"off") != 0);
+    CHECK(options.tooltipOverlay);
+    if (!wcscmp(argv[1], L"native")) {
+        auto data = fs::absolute(L"build/test-data");
+        std::ofstream(data / "SKSE/Plugins/PNGLoadingScreen.ini", std::ios::app) << "TooltipRenderer=nAtIvE\n";
+        options = readOptions(data);
+        CHECK(!options.tooltipOverlay);
+    }
+    checkRenderer(options);
     std::printf("PASS: SKSE, character gate, save sentinels, PNG/GIF playback, WARP, UI, resize, minimize=%ls\n", argv[1]);
 }

@@ -17,6 +17,7 @@ struct Options {
     bool enabled = true;
     Rendering rendering = Rendering::minimize;
     int customScreenChance = 50;
+    bool tooltipOverlay = true;
     bool qhd = true;
     fs::path folder = LR"(SKSE\Plugins\PNGLoadingScreen\Images)";
     fs::path tooltipFile;
