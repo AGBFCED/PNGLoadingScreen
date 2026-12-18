@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- PNG와 GIF, QHD와 FHD가 같은 번호를 공유합니다. -->
+<!-- chance는 0~100 사이의 정수입니다. 0은 기본 설명, 100은 항상 커스텀 설명입니다. -->
+<!-- Image에 chance가 없으면 Tooltips의 공통 확률을 사용합니다. -->
+<Tooltips chance="100">
+  <Image id="001" chance="50">
+    <Tip>눈보라 속에서 길을 잃었다면, 돌무더기 위에 쌓인 작은 돌탑을 찾아보세요.</Tip>
+    <Tip>해가 지기 전에 여관을 찾아두세요. 낯선 마을의 소문은 술잔을 따라 흐릅니다.</Tip>
+  </Image>
+
+  <!-- 다른 번호를 추가하려면 아래 예시를 주석 밖으로 복사하세요.
+  <Image id="002" chance="30">
+    <Tip>여기에 002번 이미지의 설명을 적으세요.</Tip>
+  </Image>
+  -->
+</Tooltips>

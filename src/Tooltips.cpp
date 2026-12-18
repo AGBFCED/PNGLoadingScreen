@@ -1,0 +1,129 @@
+#include "Tooltips.h"
+#include <shlwapi.h>
+#include <xmllite.h>
+#include <fstream>
+#include <string_view>
+
+namespace png {
+namespace {
+int number(std::wstring_view value) {
+    if (value.empty() || value.size() > 3) return -1;
+    int n = 0;
+    for (wchar_t c : value) {
+        if (c < L'0' || c > L'9') return -1;
+        n = n * 10 + (c - L'0');
+    }
+    return n <= 100 ? n : -1;
+}
+
+std::wstring attribute(IXmlReader* reader, const wchar_t* name, std::wstring fallback = {}) {
+    if (reader->MoveToAttributeByName(name, nullptr) != S_OK) return fallback;
+    const wchar_t* value{};
+    if (FAILED(reader->GetValue(&value, nullptr))) return {};
+    std::wstring result(value);
+    reader->MoveToElement();
+    return result;
+}
+
+std::string textLine(std::wstring_view raw) {
+    const auto start = raw.find_first_not_of(L" \t\n\r");
+    if (start == raw.npos) return {};
+    raw = raw.substr(start, raw.find_last_not_of(L" \t\n\r") - start + 1);
+    std::string out(raw.size() * 4, '\0');
+    int len = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, raw.data(), int(raw.size()),
+                                  out.data(), int(out.size()), nullptr, nullptr);
+    out.resize(len);
+    return out;
+}
+
+bool parse(IXmlReader* r, Tooltips& result) {
+    int defaultChance = 100;
+    int slot = 0;
+    bool root = false;
+    std::wstring line;
+    XmlNodeType type{};
+    HRESULT hr;
+    while ((hr = r->Read(&type)) == S_OK) {
+        UINT depth = 0;
+        if (FAILED(r->GetDepth(&depth))) return false;
+        if (type == XmlNodeType_Element) {
+            const wchar_t* name{};
+            if (FAILED(r->GetQualifiedName(&name, nullptr))) return false;
+            const std::wstring tag(name);
+            const bool empty = r->IsEmptyElement() != FALSE;
+            if (depth == 0 && tag == L"Tooltips") {
+                root = true;
+                defaultChance = number(attribute(r, L"chance", L"100"));
+                if (defaultChance < 0) return false;
+            } else if (depth == 1 && tag == L"Image") {
+                slot = 0;
+                const auto id = attribute(r, L"id");
+                int n = id.size() == 3 ? number(id) : -1;
+                int chance = number(attribute(r, L"chance", std::to_wstring(defaultChance)));
+                if (n <= 0 || chance < 0 || empty || !result.entries[n].lines.empty()) {
+                    ++result.ignored;
+                    continue;
+                }
+                slot = n;
+                result.entries[n].chance = chance;
+            } else if (depth == 2 && tag == L"Tip") {
+                line.clear();
+            } else return false;
+        } else if (type == XmlNodeType_Text || type == XmlNodeType_CDATA || type == XmlNodeType_Whitespace) {
+            const wchar_t* value{};
+            UINT length = 0;
+            if (FAILED(r->GetValue(&value, &length))) return false;
+            if (depth == 3 && slot) line.append(value, length);
+            else if (depth != 3 && type != XmlNodeType_Whitespace) return false;
+        } else if (type == XmlNodeType_EndElement) {
+            // XmlLite counts the closing element itself until the next Read.
+            if (depth == 3 && slot) {
+                auto text = textLine(line);
+                if (!text.empty()) result.entries[slot].lines.push_back(std::move(text));
+            } else if (depth == 2 && slot) {
+                if (!result.entries[slot].lines.empty()) ++result.configured;
+                else ++result.ignored;
+                slot = 0;
+            }
+        }
+    }
+    return root && hr == S_FALSE;
+}
+}
+
+bool Tooltips::load(const fs::path& path) noexcept {
+    *this = {};
+    try {
+        // Read only a local file. No DTD, external entities or remote includes.
+        std::ifstream input(path, std::ios::binary | std::ios::ate);
+        auto len = input.tellg();
+        if (!input || len <= 0 || len > 1024 * 1024) return false;
+        std::vector<BYTE> bytes(static_cast<size_t>(len));
+        if (!input.seekg(0).read(reinterpret_cast<char*>(bytes.data()), len)) return false;
+        ComPtr<IStream> stream;
+        stream.Attach(SHCreateMemStream(bytes.data(), UINT(bytes.size())));
+        ComPtr<IXmlReader> reader;
+        if (!stream || FAILED(CreateXmlReader(IID_PPV_ARGS(&reader), nullptr)) ||
+            FAILED(reader->SetProperty(XmlReaderProperty_DtdProcessing, DtdProcessing_Prohibit)) ||
+            FAILED(reader->SetProperty(XmlReaderProperty_MaxElementDepth, 4)) ||
+            FAILED(reader->SetInput(stream.Get()))) return false;
+        Tooltips parsed;
+        if (!parse(reader.Get(), parsed)) return false;
+        *this = std::move(parsed);
+        return true;
+    } catch (...) { return false; }
+}
+
+const char* Tooltips::pick(const fs::path& file, std::mt19937& rng, Roll* result) const {
+    if (result) *result = {};
+    const auto stem = file.stem().wstring();
+    const int n = stem.size() == 3 ? number(stem) : -1;
+    if (n <= 0) return nullptr;
+    const auto& entry = entries[n];
+    if (entry.lines.empty()) return nullptr;
+    const int value = std::uniform_int_distribution<int>(1, 100)(rng);
+    if (result) *result = {entry.chance, value};
+    if (value > entry.chance) return nullptr;
+    return entry.lines[std::uniform_int_distribution<size_t>(0, entry.lines.size() - 1)(rng)].c_str();
+}
+}

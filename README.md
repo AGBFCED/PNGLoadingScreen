@@ -1,0 +1,98 @@
+# PNG Loading Screen 0.5.0
+
+Skyrim SE 1.5.97.0과 SKSE64 2.0.20용 Windows x64 플러그인입니다. ESP, ESL, 추가 SWF, Address Library가 필요하지 않습니다. AE 1.6.x, VR, 구판 Skyrim에는 설치하지 마세요.
+
+## MO2 설치와 업데이트
+
+1. 게임을 종료합니다. 기존 이미지와 직접 편집한 `Tooltips.xml`은 먼저 별도 폴더에 보관하세요. 같은 이름의 XML은 병합 설치 때 덮어쓸 수 있습니다.
+2. 기존 사용자라면 MO2에서 [업데이트 ZIP](dist/PNGLoadingScreen-SE-1.5.97-v0.5.0-Update.zip)을 기존 모드에 **병합**하세요. 이 ZIP은 DLL과 INI만 갱신합니다. 기존 이미지와 XML을 보존하려면 교체 설치를 피하세요. 직접 수정한 INI 설정은 다시 반영해야 합니다. 처음 설치할 때만 [전체 ZIP](dist/PNGLoadingScreen-SE-1.5.97-v0.5.0.zip)을 사용하세요.
+3. MO2에서 모드 폴더를 열고 아래 경로에 이미지를 넣습니다. 기존 `Images\001.png`는 `Images\QHD\001.png`로 복사하세요. 루트에 남은 파일은 읽지 않습니다.
+4. SKSE로 실행하고 저장 불러오기, 실내외 이동, 빠른 이동을 확인합니다. 설정이나 이미지 목록을 바꾼 후에는 게임을 다시 시작하세요.
+
+| 출력 해상도 | INI 설정 | MO2 모드 폴더 기준 경로 |
+| --- | --- | --- |
+| QHD 2560×1440 | `Resolution=QHD` (기본값) | `SKSE\Plugins\PNGLoadingScreen\Images\QHD\` |
+| FHD 1920×1080 | `Resolution=FHD` | `SKSE\Plugins\PNGLoadingScreen\Images\FHD\` |
+
+한 번에 한 폴더만 읽습니다. DLSS 등으로 게임 내부 렌더링 해상도가 낮아져도 선택한 폴더는 유지됩니다.
+
+- PNG와 GIF를 섞어 쓸 수 있습니다. **001~100을 두 형식이 공유**합니다. 예를 들어 `001.png`, `014.gif`, `100.png`를 함께 넣을 수 있습니다. 번호는 건너뛰어도 되고 확장자 대소문자는 구분하지 않습니다. 같은 번호로 두 파일이 있으면 PNG를 우선하므로 서로 다른 번호를 권장합니다.
+- `1.png`, `000.gif`, `101.png`, `풍경.gif`, 하위 폴더, BSA 내부, 확장자만 바꾼 파일은 무시합니다.
+- 커스텀 화면이 선택된 로딩마다 한 파일을 무작위로 고릅니다. 여러 파일이 있으면 직전 파일과 다른 이미지를 미리 준비합니다. 다음 로딩이 준비보다 빠르면 이전 이미지를 재사용할 수 있습니다.
+- GIF는 매 로딩마다 처음부터 반복 재생합니다. 원본 프레임 간격을 따르며 최소 20ms, 지연 시간이 0이면 100ms를 적용합니다. 프레임을 순차적으로 디코딩하므로 고해상도 GIF는 재생 속도가 낮아질 수 있습니다. 다음 프레임을 읽지 못하면 마지막 정상 프레임을 유지합니다.
+- PNG는 한 변 16,384픽셀, 전체 33,554,432픽셀 이하를 지원합니다. GIF는 한 변 8,192픽셀, 전체 8,388,608픽셀 이하의 캔버스를 지원합니다. 투명 영역과 여백은 검은색입니다. 첫 화면을 준비할 수 있는 파일이 없으면 기본 로딩 화면을 유지합니다.
+
+## 이미지별 하단 툴팁
+
+MO2에서 설치한 모드의 `SKSE\Plugins\PNGLoadingScreen\Tooltips.xml`을 UTF-8로 저장하고 게임을 다시 시작합니다. QHD와 FHD, PNG와 GIF 모두 확장자를 제외한 세 자리 번호를 공유합니다. 이미지 선택 확률은 바뀌지 않습니다.
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<Tooltips chance="100">
+  <Image id="001" chance="50">
+    <Tip>눈길에는 어제 지나간 여행자의 발자국이 남아 있습니다.</Tip>
+    <Tip>해가 지기 전에 여관을 찾아두세요.</Tip>
+  </Image>
+  <Image id="002">
+    <Tip>강을 건너면 마을의 불빛이 보입니다.</Tip>
+  </Image>
+</Tooltips>
+```
+
+- `001`이 선택되면 50% 확률로 커스텀 문구가 나옵니다. 이때 두 문구 중 하나를 동일한 확률로 고릅니다. 나머지 50%에는 게임의 기존 설명이 나옵니다. 한 로딩 동안 추첨은 한 번만 합니다.
+- `002`처럼 개별 확률을 생략하면 `Tooltips`의 공통 확률을 사용합니다. 공통 확률도 생략하면 100입니다. 설치용 예시에는 001번만 활성화되어 있습니다.
+- `chance`에는 % 기호 없이 0~100의 정수를 씁니다. 0은 기본 설명만, 100은 커스텀 문구만 표시합니다. 다른 번호를 추가할 때는 별도의 `Image`를 만드세요. 한 번호에 여러 문구를 넣으려면 같은 `Image` 안에 `Tip`을 추가합니다.
+- `&`는 `&amp;`, `<`는 `&lt;`로 적습니다. XML은 1MiB 이하의 일반 텍스트만 지원하며 DTD와 외부 엔티티는 허용하지 않습니다. 기존 설명 칸의 글꼴과 폭에 맞게 짧은 문구를 권장합니다.
+- 파일이 없거나 XML 형식이 깨지면 기본 설명을 유지합니다. 해당 번호가 없거나 문구가 비었거나 개별 확률이 범위를 벗어난 경우에도 기본 설명을 유지합니다. 이미지 표시는 계속 동작합니다.
+- 기존 로딩 메뉴가 그려질 때만 하단 텍스트를 바꾸고 직후에 원래 값을 복원합니다. 레벨과 위치 표시는 그대로 유지됩니다. UI 모드가 해당 텍스트 칸을 숨기거나 경로를 바꾼 경우 커스텀 문구가 표시되지 않을 수 있습니다.
+
+## 설정
+
+`SKSE\Plugins\PNGLoadingScreen.ini`를 UTF-8로 저장하세요.
+
+```ini
+[General]
+Enabled=ON
+MinimizeRendering=RANDOM
+CustomScreenChance=50
+Resolution=QHD
+ImageDirectory=SKSE\Plugins\PNGLoadingScreen\Images
+```
+
+- `Enabled=OFF`는 플러그인 동작을 모두 끕니다.
+- `MinimizeRendering=RANDOM`은 이번 배포 INI의 기본값입니다. 로딩마다 `CustomScreenChance`에 따라 기존 화면과 커스텀 화면 중 하나를 고릅니다. 매번 독립적으로 추첨하므로 같은 종류가 연속으로 나올 수 있습니다. 원래 화면이 선택되면 이 DLL은 배경과 문구를 바꾸지 않고 GIF도 재생하지 않습니다. 기존 모델 참조는 전체 세션 동안 보존합니다.
+- `CustomScreenChance`는 RANDOM에서만 사용하며 0~100 사이의 정수를 입력합니다. 0은 항상 기존 화면, 50은 각각 절반, 100은 항상 커스텀 화면입니다.
+- `MinimizeRendering=ON`은 항상 커스텀 화면을 표시하고 메모리에서 로딩 레코드의 3D 모델 참조를 해제합니다. `OFF`는 항상 커스텀 화면을 표시하되 모델 처리를 유지합니다. 구버전 INI의 ON/OFF 값도 그대로 지원합니다.
+- 커스텀 화면에서만 XML 확률로 툴팁을 따로 추첨합니다. 예를 들어 화면 확률이 50%이고 모든 이미지의 개별 문구 확률이 50%이면 전체 로딩 중 커스텀 문구가 뽑힐 확률은 25%입니다. 커스텀 화면에서 항상 해당 문구를 보려면 각 `Image`에 `chance="100"`을 지정하세요. 원래 화면에는 이 XML이 적용되지 않습니다.
+- 커스텀 배경은 네이티브 로딩 메뉴의 레벨, 진행도, 설명보다 먼저 그립니다. 설명의 페이드와 위치 표시 여부는 게임 및 설치한 UI 모드가 결정합니다.
+- `ImageDirectory`는 게임 Data 기준 경로나 절대 경로입니다. QHD 또는 FHD 부분은 DLL이 덧붙입니다.
+
+## 표시 시점과 호환성
+
+게임 시작 직후와 캐릭터를 불러오기 전에는 사용자 배경을 표시하지 않습니다. SKSE의 저장 불러오기 신호(`PreLoadGame`) 또는 새 게임 생성 신호(`NewGame`)가 오고 로딩 메뉴가 열린 동안에만 표시합니다. 이후 실내외 이동과 빠른 이동에서도 적용됩니다. 메인 메뉴로 돌아가거나 불러오기에 실패하면 다시 대기합니다. ON 모드의 모델 참조 변경은 게임 데이터 초기화 시 적용됩니다.
+
+DLL은 스왑 체인의 Present, ResizeBuffers, FPS 제한, VSync 설정을 변경하지 않습니다.
+
+SSE Display Tweaks에서 로딩 레코드를 모두 차단하면 게임이 표시할 설명이 없을 수 있습니다. 설명을 유지하려면 `LoadScreenFilter = false`인지 확인하세요. 실게임에서 Skyrim Upscaler, ENB, Loading Menu Overhaul의 조합에 따라 표시 결과가 달라질 수 있습니다.
+
+로그는 `문서\My Games\Skyrim Special Edition\SKSE\PNGLoadingScreen.log`에 생성됩니다.
+
+- RANDOM 모드의 `Screen: game`은 기존 화면, `Screen: custom`은 커스텀 화면을 뜻합니다. `roll`이 `custom chance` 이하이면 커스텀을 선택합니다. 로그의 `Tooltips.xml` 항목에서 설정을 읽은 번호 수를 확인하세요. `Tooltip for 001.png: custom`은 추첨 성공, `Applied custom loading text.`는 UI 필드 적용 성공을 뜻합니다. `game`이면 원래 설명을 유지합니다.
+- 버전 0.5.0, 선택한 폴더, 내부 버퍼 크기와 `Active.`를 확인합니다.
+- `SKSE PreLoadGame`은 저장 불러오기 알림이고 `Loading Menu open`은 메뉴 열림 알림입니다. `Drew ... before UI`는 배경 그리기를 제출한 시점입니다. 실제 모니터에 표시된 시점까지 측정하지는 않습니다.
+- 로딩 종료 시 `Background draws`에 그리기 횟수가 기록됩니다. 캐릭터를 불러오기 전이나 기존 화면이 선택된 경우에는 0이 정상입니다. `No PNG/GIF in slots 001..100`은 선택한 폴더에 허용된 파일명이 없다는 뜻입니다.
+- 일반적인 GPU 크기 조절을 사용할 수 없는 장치에서는 Windows WIC로 내부 버퍼에 맞추며 해상도 변경 후 재시작이 필요할 수 있습니다.
+
+## 세이브 영향 점검
+
+- DLL은 SKSE 알림을 받으며 저장 파일명과 내용을 사용하지 않습니다. SKSE 직렬화 인터페이스나 세이브 콜백도 등록하지 않습니다. 파일 쓰기는 플러그인 진단 로그에 한정합니다.
+- 최소화가 켜져 있으면 실행 중 메모리의 로딩 모델 참조가 바뀝니다. 저장용 변경 표시를 요청하지 않습니다. 끄면 해당 변경도 생략합니다. 모든 모드에서 로딩 메뉴 그리기 함수에 연결하므로 타 모드와의 충돌이나 실행 중 오류 가능성은 남습니다.
+- 모의 저장, 삭제, 불러오기 알림 테스트에서 임시 `.ess`와 `.skse` 파일의 내용과 수정 시각이 유지됐습니다. 실제 Skyrim에서 장기 저장과 재불러오기까지 검증한 결과는 아닙니다. 첫 검증 때 기존 수동 저장은 남겨 두고 새 슬롯을 이용하는 편이 안전합니다.
+
+## 개발용 검증
+
+Visual Studio 2022 C++ 데스크톱 개발 도구, Windows SDK의 fxc.exe, Windows tar.exe가 필요합니다. 프로젝트 루트에서 `.\build.cmd`를 실행하면 셰이더와 DLL을 빌드하고 ON, OFF, RANDOM 테스트를 통과한 후 전체 ZIP과 업데이트 ZIP을 만듭니다. `.\build.cmd compile`은 빌드만 합니다.
+
+테스트는 한국어 XML 읽기, 0/50/100% 확률 추첨, 모의 Scaleform 텍스트 표시와 복원, 캐릭터 로드 전후 표시, 실패 및 메인 메뉴 복귀, GIF 프레임 합성과 재생, DLL 버전, 번호 제한, 무작위 선택 시 연속 중복 방지, Direct3D 11 WARP 버퍼의 PNG와 모의 UI 그리기 순서, 1706×960 내부 버퍼와 QHD 출력, FHD, 렌더링 상태 복구, 크기 변경을 확인합니다. `.\build\Tests.exe image "파일 경로"`로 QHD PNG의 GPU 출력과 직접 복사 경로를 검사할 수 있습니다. 실제 게임에서의 UI와 로딩 시점은 별도 확인이 필요합니다. [GFxMovie 변수 접근 방식](https://ng.commonlib.dev/GFxMovie_8h_source.html)과 로컬 SKSE의 ScaleformValue.h를 참고했습니다.
+
+게임 구조는 로컬 SKSE64 2.0.20 헤더와 Skyrim SE 1.5.97 실행 파일을 기준으로 작성했습니다. [IMenu](https://ng.commonlib.dev/IMenu_8h_source.html), [TESLoadScreen](https://ng.commonlib.dev/TESLoadScreen_8h_source.html), [Renderer](https://ng.commonlib.dev/Renderer_8h_source.html), [SSE Display Tweaks 렌더링 코드](https://github.com/SlavicPotato/SSEDisplayTweaks/blob/master/SSETweaks/render.cpp)를 참고했습니다. [SKSE 저장 및 로드 알림](https://github.com/ianpatt/skse64/blob/master/skse64/Hooks_SaveLoad.cpp)과 [WIC GIF 메타데이터](https://learn.microsoft.com/en-us/windows/win32/wic/-wic-native-image-format-metadata-queries)도 확인했습니다.
