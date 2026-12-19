@@ -1,13 +1,13 @@
-# PNG Loading Screen 0.7.0
+# PNG Loading Screen 0.8.0
 
 Skyrim SE 1.5.97.0과 SKSE64 2.0.20용 Windows x64 플러그인입니다. ESP, ESL, 추가 SWF, Address Library가 필요하지 않습니다. AE 1.6.x, VR, 구판 Skyrim에는 설치하지 마세요.
 
 ## MO2 설치와 업데이트
 
 1. 게임을 종료합니다. 기존 이미지와 직접 편집한 `Tooltips.xml`은 먼저 별도 폴더에 보관하세요. 같은 이름의 XML은 병합 설치 때 덮어쓸 수 있습니다.
-2. 기존 사용자라면 MO2에서 [업데이트 ZIP](dist/PNGLoadingScreen-SE-1.5.97-v0.7.0-Update.zip)을 기존 모드에 **병합**하세요. 이 ZIP은 DLL만 갱신합니다. **교체**를 선택하면 기존 이미지, INI, XML이 사라질 수 있습니다. 기존 INI에 `TooltipRenderer=OVERLAY`가 남아 있어도 게임의 기본 설명 칸을 사용합니다. 처음 설치할 때만 [전체 ZIP](dist/PNGLoadingScreen-SE-1.5.97-v0.7.0.zip)을 사용하세요.
+2. 기존 사용자라면 MO2에서 [업데이트 ZIP](dist/PNGLoadingScreen-SE-1.5.97-v0.8.0-Update.zip)을 기존 모드에 **병합**하세요. 이 ZIP은 DLL만 갱신합니다. **교체**를 선택하면 기존 이미지, INI, XML이 사라질 수 있습니다. 기존 INI에 `TooltipRenderer=OVERLAY`가 남아 있어도 게임의 기본 설명 칸을 사용합니다. 처음 설치할 때만 [전체 ZIP](dist/PNGLoadingScreen-SE-1.5.97-v0.8.0.zip)을 사용하세요.
 3. MO2에서 모드 폴더를 열고 아래 경로에 이미지를 넣습니다. 기존 `Images\001.png`는 `Images\QHD\001.png`로 복사하세요. 루트에 남은 파일은 읽지 않습니다.
-4. SKSE로 실행하고 저장 불러오기, 실내외 이동, 빠른 이동을 확인합니다. 설정이나 이미지 목록을 바꾼 후에는 게임을 다시 시작하세요.
+4. SKSE로 실행하고 저장 불러오기, 실내외 이동, 빠른 이동을 확인합니다. INI를 바꾼 뒤에는 게임을 다시 시작하세요. 이미지와 XML은 메뉴에서 다시 읽을 수 있습니다.
 
 | 출력 해상도 | INI 설정 | MO2 모드 폴더 기준 경로 |
 | --- | --- | --- |
@@ -22,9 +22,21 @@ Skyrim SE 1.5.97.0과 SKSE64 2.0.20용 Windows x64 플러그인입니다. ESP, E
 - GIF는 매 로딩마다 처음부터 반복 재생합니다. 원본 프레임 간격을 따르며 최소 20ms, 지연 시간이 0이면 100ms를 적용합니다. 프레임을 순차적으로 디코딩하므로 고해상도 GIF는 재생 속도가 낮아질 수 있습니다. 다음 프레임을 읽지 못하면 마지막 정상 프레임을 유지합니다.
 - PNG는 한 변 16,384픽셀, 전체 33,554,432픽셀 이하를 지원합니다. GIF는 한 변 8,192픽셀, 전체 8,388,608픽셀 이하의 캔버스를 지원합니다. 투명 영역과 여백은 검은색입니다. 첫 화면을 준비할 수 있는 파일이 없으면 기본 로딩 화면을 유지합니다.
 
-## GIF별 화면 맞춤과 위치
+## 게임에서 이미지 편집하기
 
-`SKSE\Plugins\PNGLoadingScreen\Tooltips.xml`에서 같은 번호의 **기존 Image 시작 태그**에 속성을 추가하세요. 한 번호에 한 번만 작성합니다. 게임을 다시 시작하면 적용됩니다. PNG와 툴팁 확률은 배치 설정의 영향을 받지 않습니다.
+[SKSE Menu Framework 3](https://github.com/QTR-Modding/SKSE-Menu-Framework-3/blob/master/Usage.md)을 사용하면 **PNG Loading Screen → 이미지 편집** 메뉴가 추가됩니다. 프레임워크가 없거나 필요한 함수가 빠져 있으면 기존 DLL과 XML 방식으로 동작합니다. 프레임워크 자체는 ZIP에 포함하지 않습니다.
+
+1. 프레임워크의 메뉴 열기 키를 사용합니다. `SKSEMenuFramework.ini`가 `ToggleKey=F2`, `ToggleMode=HOLD`이면 F2를 길게 누릅니다. 한글이 깨지면 한글을 지원하는 글꼴과 `EnableKorean=true`를 확인합니다.
+2. 현재 해상도 폴더에 있는 001~100번 파일을 자동으로 찾습니다. 목록이나 좌우 화살표로 선택하세요. GIF는 미리보기에서 일시정지할 수 있습니다. 그림 영역은 INI에 지정한 출력 해상도 기준입니다. 실제 게임 레벨 UI와 툴팁 페이드는 로딩 중에만 보입니다.
+3. **화면 맞춤**을 끄고 원본 대비 크기, 9방향 위치, 여백을 조절하세요. 화면이 꽉 차면 크기를 줄인 뒤 드래그하세요. 드래그는 왼쪽 위 기준의 여백으로 변환됩니다.
+4. **XML 공통 확률 사용**을 해제하면 선택한 번호의 툴팁 확률을 0~100%로 바꿀 수 있습니다. 문구를 추가하거나 삭제하고 여러 줄로 편집할 수 있습니다. 새 입력란은 UTF-8 4095바이트까지 받습니다. 빈 문구는 저장에서 제외합니다.
+5. **XML 저장**을 누릅니다. 편집 중 파일을 바꾸려면 먼저 저장하거나 **변경 취소**를 누릅니다. 저장한 문구와 배치는 다음 커스텀 로딩부터 적용하며 이미 다른 이미지를 준비 중이면 한 번 더 걸릴 수 있습니다. 파일을 추가하거나 XML을 외부에서 바꾸면 **다시 읽기**를 누르세요. MO2의 가상 폴더가 갱신되지 않으면 게임을 재시작하세요.
+
+저장 시 해당 번호의 `Image` 요소만 다시 작성합니다. 그 요소 안의 사용자 주석이나 지원하지 않는 속성은 사라질 수 있습니다. 다른 번호와 바깥 주석은 유지합니다. 직전 파일은 같은 폴더의 `Tooltips.xml.bak`에 남깁니다. MO2에서는 Overwrite나 우선순위가 높은 모드 폴더에 파일이 생길 수 있습니다. XML이 깨졌거나 번호가 중복되면 저장을 막습니다. 편집 중 외부에서 수정했다면 먼저 변경 내용을 따로 보관하고 취소 후 다시 읽으세요.
+
+## PNG와 GIF별 화면 맞춤과 위치
+
+`SKSE\Plugins\PNGLoadingScreen\Tooltips.xml`에서 같은 번호의 **기존 Image 시작 태그**에 속성을 추가하세요. 한 번호에 한 번만 작성합니다. 편집기에서 다시 읽거나 게임을 재시작하면 적용됩니다. 툴팁 확률은 배치 설정의 영향을 받지 않습니다.
 
 ```xml
 <Tooltips chance="100">
@@ -38,7 +50,7 @@ Skyrim SE 1.5.97.0과 SKSE64 2.0.20용 Windows x64 플러그인입니다. ESP, E
 ```
 
 - `fit="ON"`이 기본값입니다. 실제 출력 영역에 맞춰 비율을 유지하며 가능한 크게 중앙에 표시합니다. 잘림과 늘어짐을 방지하며 남는 영역은 검은색입니다. 위치와 여백은 무시합니다.
-- `fit="OFF"`는 GIF 원본 캔버스의 픽셀 크기를 사용합니다. 여백을 제외한 영역보다 크면 비율을 유지해 축소합니다. 프레임이 바뀌어도 위치는 유지됩니다.
+- `fit="OFF"`에서 `scale="100"`은 원본 크기입니다. 1~400의 정수로 크기를 조절합니다. 예를 들어 `scale="50"`은 가로와 세로 길이를 절반으로 줄입니다. 여백을 제외한 영역보다 크면 비율을 유지해 축소합니다. 프레임이 바뀌어도 위치는 유지됩니다.
 - `position`은 아래 아홉 값 중 하나입니다. 생략하면 `center`입니다. 여백을 제외한 사각형을 기준으로 배치합니다.
 
 | 왼쪽 | 가운데 | 오른쪽 |
@@ -49,11 +61,11 @@ Skyrim SE 1.5.97.0과 SKSE64 2.0.20용 Windows x64 플러그인입니다. ESP, E
 
 - `margin`은 공통 여백이고 `marginLeft`, `marginRight`, `marginTop`, `marginBottom`이 각 방향에서 우선합니다. 단위는 출력 픽셀이고 기본값은 0입니다. 0~16384의 정수로 입력하세요. 양쪽 여백 합이 너비 또는 높이 이상이면 해당 화면에서 여백 전체를 무시합니다.
 - 위 예시에서 498×373 GIF의 왼쪽 위 좌표는 QHD에서 (1982, 887), FHD에서 (1342, 527)입니다. 화면 왼쪽 위가 (0, 0)입니다.
-- 문구가 필요 없으면 002처럼 한 줄로 닫습니다. `chance="0"`이어도 GIF 배치는 적용됩니다. 잘못된 위치, 맞춤 값, 여백은 해당 번호만 기본 맞춤으로 처리합니다. XML 자체가 깨지면 모든 번호가 기본 배치와 게임 설명으로 돌아갑니다.
+- 문구가 필요 없으면 002처럼 한 줄로 닫습니다. `chance="0"`이어도 이미지 배치는 적용됩니다. 잘못된 위치, 맞춤 값, 여백은 해당 번호만 기본 맞춤으로 처리합니다. XML 자체가 깨지면 모든 번호가 기본 배치와 게임 설명으로 돌아갑니다.
 
 ## 이미지별 하단 툴팁
 
-MO2에서 설치한 모드의 `SKSE\Plugins\PNGLoadingScreen\Tooltips.xml`을 UTF-8로 저장하고 게임을 다시 시작합니다. QHD와 FHD, PNG와 GIF 모두 확장자를 제외한 세 자리 번호를 공유합니다. 이미지 선택 확률은 바뀌지 않습니다.
+MO2에서 설치한 모드의 `SKSE\Plugins\PNGLoadingScreen\Tooltips.xml`을 UTF-8로 저장하고 다시 읽거나 게임을 재시작합니다. QHD와 FHD, PNG와 GIF 모두 확장자를 제외한 세 자리 번호를 공유합니다. 이미지 선택 확률은 바뀌지 않습니다.
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -110,15 +122,15 @@ SSE Display Tweaks에서 로딩 레코드를 모두 차단하면 게임이 표�
 - RANDOM 모드의 `Screen: game`은 기존 화면, `Screen: custom`은 커스텀 화면을 뜻합니다. `roll`이 `custom chance` 이하이면 커스텀을 선택합니다. 로그의 `Tooltips.xml` 항목에서 설정을 읽은 번호 수를 확인하세요. 기록이 `Tooltip for 001.png: custom`이면 커스텀 문구가 뽑혔고 `game`이면 기본 설명을 유지합니다.
 - `SetLoadingText: matching readback`은 메뉴에 전달한 문구와 다시 읽은 문자열이 일치했다는 뜻입니다. `Native tip writes`는 확인된 쓰기 횟수이고 `matching reads`는 문구가 일치한 프레임 수입니다. 실제 가시성은 게임에서 확인하세요.
 - `Native hint fader`는 UI가 해당 정보를 제공할 때 숨김(`hidden`), 완전 투명(`zero alpha`), 불투명도 0 초과(`positive alpha`) 상태 변화를 기록합니다. 상위 UI나 화면 전체가 가려진 경우까지는 알 수 없습니다.
-- `GIF fit`은 GPU 경로의 화면 맞춤 설정과 출력 좌표, 크기입니다. `invalid GIF layouts`는 잘못된 배치 설정으로 기본값을 사용한 번호 수입니다.
-- 버전 0.7.0, 선택한 폴더, 내부 버퍼 크기와 `Active.`를 확인합니다.
+- `Image fit`은 GPU 경로의 화면 맞춤 설정과 출력 좌표, 크기입니다. `invalid image layouts`는 잘못된 배치 설정으로 기본값을 사용한 번호 수입니다.
+- 버전 0.8.0, 선택한 폴더, 내부 버퍼 크기와 `Active.`를 확인합니다.
 - `SKSE PreLoadGame`은 저장 불러오기 알림이고 `Loading Menu open`은 메뉴 열림 알림입니다. `Drew ... before UI`는 배경 그리기를 제출한 시점입니다. 실제 모니터에 표시된 시점까지 측정하지는 않습니다.
 - 로딩 종료 시 `Background draws`에 그리기 횟수가 기록됩니다. 캐릭터를 불러오기 전이나 기존 화면이 선택된 경우에는 0이 정상입니다. `No PNG/GIF in slots 001..100`은 선택한 폴더에 허용된 파일명이 없다는 뜻입니다.
 - 일반적인 GPU 크기 조절을 사용할 수 없는 장치에서는 Windows WIC로 내부 버퍼에 맞추며 해상도 변경 후 재시작이 필요할 수 있습니다.
 
 ## 세이브 영향 점검
 
-- DLL은 SKSE 알림을 받으며 저장 파일명과 내용을 사용하지 않습니다. SKSE 직렬화 인터페이스나 세이브 콜백도 등록하지 않습니다. 파일 쓰기는 플러그인 진단 로그에 한정합니다.
+- DLL은 SKSE 알림을 받으며 저장 파일명과 내용을 사용하지 않습니다. SKSE 직렬화 인터페이스나 세이브 콜백도 등록하지 않습니다. 진단 로그 외에는 편집기에서 직접 저장할 때 설정 XML과 백업, 임시 파일을 씁니다.
 - 최소화가 켜져 있으면 실행 중 메모리의 로딩 모델 참조가 바뀝니다. 저장용 변경 표시를 요청하지 않습니다. 끄면 해당 변경도 생략합니다. 모든 모드에서 로딩 메뉴 그리기 함수에 연결하므로 타 모드와의 충돌이나 실행 중 오류 가능성은 남습니다.
 - 모의 저장, 삭제, 불러오기 알림 테스트에서 임시 `.ess`와 `.skse` 파일의 내용과 수정 시각이 유지됐습니다. 실제 Skyrim에서 장기 저장과 재불러오기까지 검증한 결과는 아닙니다. 첫 검증 때 기존 수동 저장은 남겨 두고 새 슬롯을 이용하는 편이 안전합니다.
 
@@ -126,6 +138,6 @@ SSE Display Tweaks에서 로딩 레코드를 모두 차단하면 게임이 표�
 
 Visual Studio 2022 C++ 데스크톱 개발 도구, Windows SDK의 fxc.exe, Windows tar.exe가 필요합니다. 프로젝트 루트에서 `.\build.cmd`를 실행하면 셰이더와 DLL을 빌드하고 ON, OFF, RANDOM 테스트를 통과한 후 전체 ZIP과 업데이트 ZIP을 만듭니다. `.\build.cmd compile`은 빌드만 합니다.
 
-테스트는 한국어 XML 읽기, 0/50/100% 확률 추첨, 모의 Scaleform 텍스트 표시와 복원, 설명 칸 지연 생성과 연속 로딩, GIF 9방향 배치 및 여백의 GPU·WIC 픽셀 일치, 캐릭터 로드 전후 표시, 실패 및 메인 메뉴 복귀, GIF 프레임 합성과 재생, DLL 버전, 번호 제한, 무작위 선택 시 연속 중복 방지, Direct3D 11 WARP 버퍼의 PNG와 모의 UI 그리기 순서, 1706×960 내부 버퍼와 QHD 출력, FHD, 렌더링 상태 복구, 크기 변경을 확인합니다. `.\build\Tests.exe image "파일 경로"`로 QHD PNG의 GPU 출력과 직접 복사 경로를 검사할 수 있습니다. 명령 끝에 `Tooltips.xml` 경로를 추가하면 선택한 PNG 또는 GIF 번호에 등록된 모든 문구를 QHD 모의 메뉴에서 검사합니다. 실제 게임에서의 UI와 로딩 시점은 별도 확인이 필요합니다. [GFxMovie 변수 접근 방식](https://ng.commonlib.dev/GFxMovie_8h_source.html)과 로컬 SKSE의 ScaleformValue.h를 참고했습니다.
+테스트는 모의 메뉴를 통한 파일 선택, PNG·GIF 미리보기와 설정 저장, 외부 변경 감지와 백업 복원용 파일 확인, 한국어 XML 읽기, 0/50/100% 확률 추첨, 모의 Scaleform 텍스트 표시와 복원, 설명 칸 지연 생성과 연속 로딩, GIF 9방향 배치 및 여백의 GPU·WIC 픽셀 일치, 캐릭터 로드 전후 표시, 실패 및 메인 메뉴 복귀, GIF 프레임 합성과 재생, DLL 버전, 번호 제한, 무작위 선택 시 연속 중복 방지, Direct3D 11 WARP 버퍼의 PNG와 모의 UI 그리기 순서, 1706×960 내부 버퍼와 QHD 출력, FHD, 렌더링 상태 복구, 크기 변경을 확인합니다. `.\build\Tests.exe image "파일 경로"`로 QHD PNG의 GPU 출력과 직접 복사 경로를 검사할 수 있습니다. 명령 끝에 `Tooltips.xml` 경로를 추가하면 선택한 PNG 또는 GIF 번호에 등록된 모든 문구를 QHD 모의 메뉴에서 검사합니다. 실제 게임에서의 UI와 로딩 시점은 별도 확인이 필요합니다. [GFxMovie 변수 접근 방식](https://ng.commonlib.dev/GFxMovie_8h_source.html)과 로컬 SKSE의 ScaleformValue.h를 참고했습니다.
 
 게임 구조는 로컬 SKSE64 2.0.20 헤더와 Skyrim SE 1.5.97 실행 파일을 기준으로 작성했습니다. [IMenu](https://ng.commonlib.dev/IMenu_8h_source.html), [TESLoadScreen](https://ng.commonlib.dev/TESLoadScreen_8h_source.html), [Renderer](https://ng.commonlib.dev/Renderer_8h_source.html), [SSE Display Tweaks 렌더링 코드](https://github.com/SlavicPotato/SSEDisplayTweaks/blob/master/SSETweaks/render.cpp)를 참고했습니다. [SKSE 저장 및 로드 알림](https://github.com/ianpatt/skse64/blob/master/skse64/Hooks_SaveLoad.cpp)과 [WIC GIF 메타데이터](https://learn.microsoft.com/en-us/windows/win32/wic/-wic-native-image-format-metadata-queries)도 확인했습니다.

@@ -30,9 +30,9 @@ build\Tests.exe random
 if errorlevel 1 goto fail
 xcopy package\SKSE dist\PNGLoadingScreen\SKSE /I /Y /E >nul
 if errorlevel 1 goto fail
-tar.exe -acf dist\PNGLoadingScreen-SE-1.5.97-v0.7.0.zip -C dist\PNGLoadingScreen SKSE/Plugins/PNGLoadingScreen.dll SKSE/Plugins/PNGLoadingScreen.ini SKSE/Plugins/PNGLoadingScreen/Tooltips.xml SKSE/Plugins/PNGLoadingScreen/Images/QHD/README.txt SKSE/Plugins/PNGLoadingScreen/Images/FHD/README.txt
+tar.exe -acf dist\PNGLoadingScreen-SE-1.5.97-v0.8.0.zip -C dist\PNGLoadingScreen SKSE/Plugins/PNGLoadingScreen.dll SKSE/Plugins/PNGLoadingScreen.ini SKSE/Plugins/PNGLoadingScreen/Tooltips.xml SKSE/Plugins/PNGLoadingScreen/Images/QHD/README.txt SKSE/Plugins/PNGLoadingScreen/Images/FHD/README.txt
 if errorlevel 1 goto fail
-tar.exe -acf dist\PNGLoadingScreen-SE-1.5.97-v0.7.0-Update.zip -C dist\PNGLoadingScreen SKSE/Plugins/PNGLoadingScreen.dll
+tar.exe -acf dist\PNGLoadingScreen-SE-1.5.97-v0.8.0-Update.zip -C dist\PNGLoadingScreen SKSE/Plugins/PNGLoadingScreen.dll
 if errorlevel 1 goto fail
 :success
 popd

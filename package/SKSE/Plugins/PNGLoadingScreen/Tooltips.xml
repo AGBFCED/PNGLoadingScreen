@@ -9,8 +9,9 @@
   </Image>
 
   <!-- 같은 번호의 Image가 있으면 그 시작 태그에 속성만 추가하세요.
-       GIF만 적용됩니다. 기본 fit="ON"은 화면 비율에 맞춰 중앙 정렬합니다.
-       OFF는 원본 크기를 우선하고 공간이 부족할 때만 축소합니다.
+       PNG와 GIF 모두 기본 fit="ON"은 비율을 유지하며 화면에 맞춥니다.
+       OFF에서는 scale="100"이 원본 크기입니다. 1~400 사이의 정수를 사용하세요.
+       SKSE Menu Framework에서 PNG Loading Screen → 이미지 편집으로 수정할 수 있습니다.
        position 선택지
        top-left     top       top-right
        left         center    right

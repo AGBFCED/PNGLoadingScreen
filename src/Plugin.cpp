@@ -3,6 +3,7 @@
 #include "Skyrim.h"
 #include "Tooltips.h"
 #include "LoadingText.h"
+#include "Editor.h"
 #include <ShlObj.h>
 #include <algorithm>
 #include <atomic>
@@ -40,7 +41,7 @@ void startLog() {
     logPath = dir / LR"(My Games\Skyrim Special Edition\SKSE\PNGLoadingScreen.log)";
     FILE* out = nullptr;
     if (!_wfopen_s(&out, logPath.c_str(), L"wb") && out) std::fclose(out);
-    log("PNGLoadingScreen 0.7.0 / SE 1.5.97");
+    log("PNGLoadingScreen 0.8.0 / SE 1.5.97");
 }
 
 // Install only if the slot is unchanged. Chain earlier menu hooks.
@@ -70,6 +71,8 @@ struct Player final : se::Sink {
     uint64_t lastChoice = 0;
     bool customScreen = false;
     Tooltips tips;
+    Updates edits{};
+    Editor editor;
     GifLayout layout;
     se::LoadingText text;
     se::InvokeValue invokeValue{};
@@ -162,11 +165,12 @@ struct Player final : se::Sink {
         releaseValue = reinterpret_cast<se::ReleaseValue>(
             reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr)) + se::releaseManaged);
         if (tips.load(options.tooltipFile))
-            log("Tooltips.xml: %u tip slots, %u ignored, %u invalid GIF layouts.",
+            log("Tooltips.xml: %u tip slots, %u ignored, %u invalid image layouts.",
                 tips.configured, tips.ignored, tips.invalidLayouts);
         else log("Tooltips.xml missing or invalid. Keeping game text.");
         files = findImages(options.directory());
-        if (files.empty()) { log("No PNG/GIF in slots 001..100. Original loading menu retained."); return false; }
+        const bool available = editor.connect(GetModuleHandleW(L"SKSEMenuFramework.dll"));
+        if (files.empty() && !available) { log("No PNG/GIF in slots 001..100. Original loading menu retained."); return false; }
         if (!background.initialize(swap, options.qhd)) {
             log("D3D11 initialization failed.");
             return false;
@@ -176,7 +180,22 @@ struct Player final : se::Sink {
         log("Swap chain %ux%u format %u. Image %ux%u. Candidates: %zu",
             size.width, size.height, unsigned(size.format), background.source.width,
             background.source.height, files.size());
-        return use(choose(background.source, {}));
+        return use(choose(background.source, {})) || available;
+    }
+
+    // Only this thread consumes edits. Discard old prefetch pixels because
+    // the CPU fallback can already have baked the previous margins into them.
+    void applyEdits() {
+        if (state.load() == Prefetch::busy) return;
+        auto library = edits.exchange(nullptr);
+        if (!library) return;
+        pending = {};
+        state.store(Prefetch::idle);
+        tips = std::move(library->tips);
+        files = std::move(library->files);
+        current.clear();
+        gifStart = {};
+        log("Editor settings applied. Candidates: %zu", files.size());
     }
 
     // Decide once per eligible menu. Native loads must not consume a prepared
@@ -230,7 +249,15 @@ struct Player final : se::Sink {
             const bool first = id != lastDraw;
             if (first) {
                 bool changed = false;
-                if (lastDraw && state.load() == Prefetch::ready) {
+                applyEdits();
+                if (current.empty()) {
+                    if (files.empty() || !use(choose(background.source, {}))) {
+                        customScreen = false;
+                        syncTip(menu,id,nullptr);
+                        return;
+                    }
+                    changed = true;
+                } else if (lastDraw && state.load() == Prefetch::ready) {
                     changed = use(std::move(pending));
                     pending = {};
                     state.store(Prefetch::idle);
@@ -261,9 +288,9 @@ struct Player final : se::Sink {
             if (painted) ++frames;
             syncTip(menu, id, painted ? selectedTip : nullptr);
             if (first || previous != surface.size) {
-                if (background.canScale && !_wcsicmp(current.extension().c_str(), L".gif")) {
+                if (background.canScale) {
                     const auto p = layout.place(surface.size, background.content.width, background.content.height);
-                    log("GIF fit=%s, rectangle x=%u y=%u %ux%u", layout.fit ? "ON" : "OFF",
+                    log("Image fit=%s, rectangle x=%u y=%u %ux%u", layout.fit ? "ON" : "OFF",
                         p.x, p.y, p.width, p.height);
                 }
                 previous = surface.size;
@@ -294,9 +321,14 @@ bool activate(IDXGISwapChain* chain, const Options& options, void* dispatcher,
     auto instance = player.release();
     active.store(instance);
     subscribe(dispatcher, instance);
+    if (instance->editor.connected) {
+        instance->editor.install(options,instance->background.device.Get(),instance->edits);
+        log("SKSE Menu Framework editor registered.");
+    } else log("SKSE Menu Framework absent or incompatible. Editor disabled.");
     log("LoadingMenu hook: %s. Native UI enabled. No Present or ResizeBuffers hook.",
         original == vanilla ? "native" : "chained");
-    if (options.rendering == Rendering::minimize)
+    if (instance->files.empty()) log("No usable images. Waiting for a rescan. Original models retained.");
+    else if (options.rendering == Rendering::minimize)
         log("Minimize ON. Loading NIFs removed: %u", se::suppressModels(screens));
     else if (options.rendering == Rendering::random)
         log("RANDOM. Custom screen chance=%d%%. Original models unchanged.", options.customScreenChance);
@@ -352,7 +384,7 @@ void message(se::Message* msg) noexcept {
 
 extern "C" __declspec(dllexport) bool SKSEPlugin_Query(const se::Interface* skse, se::PluginInfo* info) {
     if (!skse || !info) return false;
-    *info = {1, "PNGLoadingScreen", 0x00000700};
+    *info = {1, "PNGLoadingScreen", 0x00000800};
     return !skse->isEditor && skse->game == se::runtime;
 }
 

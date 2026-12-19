@@ -40,6 +40,7 @@ struct GifLayout {
     // Row-major order from top-left (0) through bottom-right (8).
     unsigned position = 4;
     UINT left = 0, top = 0, right = 0, bottom = 0;
+    UINT percent = 100;
     Placement place(Target output, UINT width, UINT height) const;
     bool operator==(const GifLayout&) const = default;
 };

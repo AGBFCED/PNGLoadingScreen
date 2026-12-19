@@ -3,6 +3,7 @@
 #include <condition_variable>
 #include <mutex>
 #include <utility>
+#include <chrono>
 
 namespace png {
 // The loading renderer owns the texture. This producer only decodes CPU pixels.
@@ -15,6 +16,7 @@ class Playback {
         Target size;
         bool native;
         GifLayout layout;
+        bool preview;
     };
     std::mutex guard;
     std::condition_variable available;
@@ -31,9 +33,12 @@ class Playback {
             if (gif.next().pixels.empty()) return;
             for (;;) {
                 std::unique_lock lock(self.guard);
-                self.available.wait(lock, [&] {
+                auto ready = [&] {
                     return self.ticket != job->ticket || self.queued.pixels.empty();
-                });
+                };
+                if (job->preview) {
+                    if (!self.available.wait_for(lock,std::chrono::seconds(10),ready)) return;
+                } else self.available.wait(lock,ready);
                 if (self.ticket != job->ticket) return;
                 lock.unlock();
                 auto frame = gif.next();
@@ -52,13 +57,13 @@ public:
         available.notify_all();
     }
 
-    bool start(const Image& first, Target size, bool native, uint64_t now, GifLayout layout = {}) {
+    bool start(const Image& first, Target size, bool native, uint64_t now, GifLayout layout = {}, bool preview = false) {
         std::lock_guard lock(guard);
         ++ticket;
         queued = {};
         available.notify_all();
         due = now + first.delayMs;
-        auto job = std::make_unique<Job>(Job{this, ticket, first.file, size, native, layout});
+        auto job = std::make_unique<Job>(Job{this, ticket, first.file, size, native, layout, preview});
         if (!TrySubmitThreadpoolCallback(run, job.get(), nullptr)) return false;
         job.release();
         return true;

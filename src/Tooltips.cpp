@@ -48,7 +48,8 @@ bool readLayout(IXmlReader* reader, GifLayout& layout) {
         return out <= 16384;
     };
     UINT all{};
-    return margin(L"margin", all, 0) && margin(L"marginLeft", layout.left, all) &&
+    return margin(L"scale", layout.percent, 100) && layout.percent >= 1 && layout.percent <= 400 &&
+           margin(L"margin", all, 0) && margin(L"marginLeft", layout.left, all) &&
            margin(L"marginTop", layout.top, all) && margin(L"marginRight", layout.right, all) &&
            margin(L"marginBottom", layout.bottom, all);
 }
@@ -67,6 +68,7 @@ std::string textLine(std::wstring_view raw) {
 bool parse(IXmlReader* r, Tooltips& result) {
     int defaultChance = 100;
     int slot = 0;
+    unsigned ordinal = 0;
     bool root = false;
     std::wstring line;
     XmlNodeType type{};
@@ -83,25 +85,32 @@ bool parse(IXmlReader* r, Tooltips& result) {
                 root = true;
                 defaultChance = number(attribute(r, L"chance", L"100"));
                 if (defaultChance < 0) return false;
+                result.defaultChance = defaultChance;
             } else if (depth == 1 && tag == L"Image") {
+                ++ordinal;
                 slot = 0;
                 const auto id = attribute(r, L"id");
                 int n = id.size() == 3 ? number(id) : -1;
+                bool inherited = r->MoveToAttributeByName(L"chance", nullptr) != S_OK;
+                if (!inherited) r->MoveToElement();
                 int chance = number(attribute(r, L"chance", std::to_wstring(defaultChance)));
                 if (n <= 0 || result.entries[n].defined) {
+                    if (n > 0) result.duplicates = true;
                     ++result.ignored;
                     continue;
                 }
                 auto& entry = result.entries[n];
                 entry.defined = true;
+                entry.ordinal = ordinal;
+                entry.inherited = inherited;
                 if (!readLayout(r, entry.layout)) {
                     entry.layout = {};
                     ++result.invalidLayouts;
                 }
                 if (chance < 0) { ++result.ignored; continue; }
+                result.entries[n].chance = chance;
                 if (empty) continue;
                 slot = n;
-                result.entries[n].chance = chance;
             } else if (depth == 2 && tag == L"Tip") {
                 line.clear();
             } else return false;
@@ -133,10 +142,18 @@ bool Tooltips::load(const fs::path& path) noexcept {
         std::ifstream input(path, std::ios::binary | std::ios::ate);
         auto len = input.tellg();
         if (!input || len <= 0 || len > 1024 * 1024) return false;
-        std::vector<BYTE> bytes(static_cast<size_t>(len));
-        if (!input.seekg(0).read(reinterpret_cast<char*>(bytes.data()), len)) return false;
+        std::string bytes(static_cast<size_t>(len), '\0');
+        if (!input.seekg(0).read(bytes.data(), len)) return false;
+        return readXml(bytes);
+    } catch (...) { return false; }
+}
+
+bool Tooltips::readXml(std::string_view bytes) noexcept {
+    *this = {};
+    try {
+        if (bytes.empty() || bytes.size() > 1024 * 1024) return false;
         ComPtr<IStream> stream;
-        stream.Attach(SHCreateMemStream(bytes.data(), UINT(bytes.size())));
+        stream.Attach(SHCreateMemStream(reinterpret_cast<const BYTE*>(bytes.data()), UINT(bytes.size())));
         ComPtr<IXmlReader> reader;
         if (!stream || FAILED(CreateXmlReader(IID_PPV_ARGS(&reader), nullptr)) ||
             FAILED(reader->SetProperty(XmlReaderProperty_DtdProcessing, DtdProcessing_Prohibit)) ||
@@ -150,7 +167,7 @@ bool Tooltips::load(const fs::path& path) noexcept {
 }
 
 GifLayout Tooltips::layoutFor(const fs::path& file) const {
-    if (_wcsicmp(file.extension().c_str(), L".gif")) return {};
+    if (_wcsicmp(file.extension().c_str(), L".gif") && _wcsicmp(file.extension().c_str(), L".png")) return {};
     const auto stem = file.stem().wstring();
     const int n = stem.size() == 3 ? number(stem) : -1;
     return n > 0 ? entries[n].layout : GifLayout{};

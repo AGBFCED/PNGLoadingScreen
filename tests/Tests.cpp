@@ -206,7 +206,7 @@ void checkExports() {
     static se::Messaging bus{2, listen};
     se::Interface api{0, se::runtime, 0, 0, [](se::u32 id) -> void* { return id == 5 ? &bus : nullptr; },
                       []() { return 7u; }};
-    CHECK(query(&api, &info) && load(&api) && info.infoVersion == 1 && info.version == 0x700);
+    CHECK(query(&api, &info) && load(&api) && info.infoVersion == 1 && info.version == 0x800);
     api.game = 0x01064920;
     CHECK(!query(&api, &info) && !load(&api));
     api.game = se::runtime;
@@ -314,8 +314,8 @@ void checkLayouts(const fs::path& dir, ID3D11Device* device, ID3D11DeviceContext
     Tooltips xml;
     CHECK(xml.load(config) && xml.invalidLayouts == 4);
     CHECK(xml.layoutFor("011.gif").fit && xml.entries[11].lines.size() == 1);
-    CHECK(xml.layoutFor("017.PNG").fit && !xml.layoutFor(file).fit && xml.layoutFor(file).position == 5);
-    CHECK(xml.layoutFor("020.gif").fit && xml.layoutFor("001.PNG").fit);
+    CHECK(!xml.layoutFor("017.PNG").fit && !xml.layoutFor(file).fit && xml.layoutFor(file).position == 5);
+    CHECK(xml.layoutFor("020.gif").fit && !xml.layoutFor("001.PNG").fit);
     const Target target{20,14,DXGI_FORMAT_R8G8B8A8_UNORM};
     CHECK((xml.layoutFor("010.gif").place(target, 2,1) == Placement{0,2,20,10}));
     CHECK((xml.layoutFor("015.gif").place(target, 50,25) == Placement{0,4,20,10}));
@@ -385,6 +385,136 @@ void checkLayouts(const fs::path& dir, ID3D11Device* device, ID3D11DeviceContext
     std::puts("PASS: GIF 9 anchors, fit, margins, XML validation, D3D and WIC pixel equality");
 }
 
+
+namespace mockui {
+using Point = MenuAPI::Point;
+int frame = 0, disabled = 0, images = 0, ids = 0;
+MenuAPI::Callback callback{};
+void bind(MenuAPI& api) {
+    api.add = [](const char* path,MenuAPI::Callback f) {
+        CHECK(std::string(path) == "PNG Loading Screen/이미지 편집");
+        callback = f;
+    };
+    api.button = [](const char* title,Point) {
+        if (disabled) return false;
+        return (frame==3 && !std::strcmp(title,"XML 저장")) || (frame==4 && !std::strcmp(title,">")) ||
+               (frame==5 && !std::strcmp(title,"GIF 일시정지")) || (frame==6 && !std::strcmp(title,"GIF 재생"));
+    };
+    api.checkbox = [](const char*,bool* value) {
+        if (frame != 1 || disabled) return false;
+        *value = false;
+        return true;
+    };
+    api.slider = [](const char* id,int* v,int,int,const char*,int) {
+        if (frame!=1 || disabled) return false;
+        *v = !std::strcmp(id,"##chance") ? 73 : 200;
+        return true;
+    };
+    api.input = [](const char*,int*,int,int,int){return false;};
+    api.edit = [](const char*,char* b,size_t n,Point,int,void*,void*) {
+        if (frame!=1 || disabled) return false;
+        strcpy_s(b,n,"호수 & 산 <테스트>\n둘째 줄");
+        return true;
+    };
+    api.text = [](const char*,const char*){};
+    api.same = [](float,float){};
+    api.width = [](float){};
+    api.available = [](Point* p){*p={1280,750};};
+    api.cursor = [](Point* p){*p={0,0};};
+    api.font = [](){return 32.f;};
+    api.separator = [](){};
+    api.combo = [](const char*,int*,const char*,int){return false;};
+    api.disable = [](bool value){disabled = value ? 1 : 0;};
+    api.enable = [](){disabled = 0;};
+    api.push = [](int){++ids;};
+    api.pop = [](){--ids;};
+    api.child = [](const char*,Point,int,int){return true;};
+    api.endChild = [](){};
+    api.drawList = []()->void* {return &images;};
+    api.fill = [](void*,Point,Point,UINT,float,int){};
+    api.image = [](void*,void* srv,Point a,Point b,Point,Point,UINT) {
+        CHECK(srv && b.x > a.x && b.y > a.y);
+        ++images;
+    };
+    api.canvas = [](const char*,Point,int){return false;};
+    api.active = [](){return frame == 2;};
+    api.activated = [](){return frame == 2;};
+    api.dragging = [](int,float){return false;};
+    api.mouse = [](Point* p){*p={640,360};};
+    api.frame = [](){return frame;};
+    api.wrap = [](float){};
+    api.unwrap = [](){};
+}
+}
+
+void checkEditor(ID3D11Device* device) {
+    auto dir = fs::absolute("build/test-data/editor");
+    Options opt;
+    opt.folder = dir;
+    opt.tooltipFile = dir / "Tooltips.xml";
+    fs::create_directories(opt.directory());
+    fixture(opt.directory() / "001.png");
+    gifFixture(opt.directory() / "100.gif");
+    gifFixture(opt.directory() / "001.gif");
+    gifFixture(opt.directory() / "101.gif");
+    const std::string kept = R"(<Image id="100" chance="83"><Tip><![CDATA[한글 <Image/>]]></Tip></Image>)";
+    std::string original = "\xef\xbb\xbf<Tooltips chance='42'>\n<!-- <Image id='003'/> -->\n" +
+        kept + "\n<Image id='001' description='>' />\n</Tooltips>";
+    std::ofstream(opt.tooltipFile,std::ios::binary) << original;
+    // The plugin retains the editor and its worker for the process lifetime.
+    static Editor e;
+    static Updates updates;
+    mockui::bind(e.ui);
+    e.install(opt,device,updates);
+    CHECK(mockui::callback);
+    for (int i=1; i<=6; ++i) {
+        mockui::frame = i;
+        mockui::callback();
+        CHECK(mockui::ids == 0 && mockui::images == i && e.files.size()==2);
+        if (i==1) {
+            CHECK(e.slot == 1 && e.dirty && e.draft.layout.percent == 200 && !e.draft.layout.fit);
+            CHECK(e.preview.size.width == 2 && e.preview.size.height == 1);
+            auto bounds = e.draft.layout.place(e.screen,2,1);
+            CHECK(bounds.width==4 && bounds.height==2);
+            e.move(123,456,bounds);
+            CHECK(EditorFile::read(opt.tooltipFile) == original);
+        }
+        if (i==3) CHECK(!e.dirty && updates.load());
+        if (i==4) CHECK(e.slot == 100 && e.preview.animated && e.draft.chance == 83);
+        if (i==5) CHECK(e.preview.paused);
+        if (i==6) CHECK(!e.preview.paused);
+    }
+    auto updated = updates.exchange(nullptr);
+    CHECK(updated && updated->files.size()==2);
+    auto& entry = updated->tips.entries[1];
+    CHECK(entry.layout.left==123 && entry.layout.top==456 && entry.layout.percent==200);
+    CHECK(entry.lines.size()==1 && entry.lines.front()=="호수 & 산 <테스트>\n둘째 줄");
+    CHECK(entry.chance == 73 && !entry.inherited);
+    auto bytes = *EditorFile::read(opt.tooltipFile);
+    CHECK(bytes.find(kept)!=bytes.npos && bytes.find("&lt;테스트&gt;")!=bytes.npos);
+    CHECK(bytes.find("<!-- <Image id='003'/> -->")!=bytes.npos);
+    CHECK(EditorFile::read(dir / "Tooltips.xml.bak")==original);
+    e.preview.clear();
+    EditorFile x;
+    CHECK(x.open(opt.tooltipFile));
+    std::ofstream(opt.tooltipFile,std::ios::app)<<" ";
+    CHECK(x.save(1,entry)==EditorFile::Save::conflict);
+    CHECK(EditorFile::read(opt.tooltipFile)==bytes+" ");
+    for (const char* xml : {"<Tooltips>", "<Tooltips><Image id='003'/><Image id='003'/></Tooltips>"}) {
+        std::ofstream(opt.tooltipFile)<<xml;
+        CHECK(!x.open(opt.tooltipFile) && x.save(1,entry)==EditorFile::Save::invalid);
+        CHECK(EditorFile::read(opt.tooltipFile)==xml);
+    }
+    std::ofstream(opt.tooltipFile)<<"<Tooltips chance='0'/>";
+    CHECK(x.open(opt.tooltipFile) && x.save(100,entry)==EditorFile::Save::ok);
+    CHECK(x.tips.entries[100].chance == 73 && x.tips.defaultChance==0);
+    Tooltips::Entry fresh;
+    CHECK(x.save(3,fresh)==EditorFile::Save::ok && x.tips.entries[3].defined);
+    CHECK(x.tips.entries[3].chance==0 && x.tips.entries[3].inherited && x.tips.entries[3].lines.empty());
+    CHECK(x.save(3,entry)==EditorFile::Save::ok && x.tips.entries[3].lines==entry.lines);
+    std::puts("PASS: framework mock, PNG/GIF previews, selection, placement, pause, UTF-8 edit, XML backup and conflict guard");
+}
+
 void checkRenderer(Options opt, const fs::path& realImage = {}, const fs::path& xml = {}) {
     ComPtr<ID3D11Device> device;
     ComPtr<ID3D11DeviceContext> context;
@@ -404,6 +534,7 @@ void checkRenderer(Options opt, const fs::path& realImage = {}, const fs::path& 
     CHECK(SUCCEEDED(factory->CreateSwapChainForComposition(device.Get(), &desc, nullptr, &chain)));
     methods[16] = reinterpret_cast<void*>(MovieView::set);
     methods[17] = reinterpret_cast<void*>(MovieView::get);
+    if (realImage.empty()) checkEditor(device.Get());
     if (realImage.empty()) checkLayouts(fs::absolute(L"build/test-data"),device.Get(),context.Get());
     if (!realImage.empty()) {
         Background bg;
@@ -758,11 +889,56 @@ void checkRenderer(Options opt, const fs::path& realImage = {}, const fs::path& 
         display(&animated);
         CHECK(view.sets == 1 && view.rendered == "externally updated");
         send("Loading Menu", false);
+        auto nextSettings = std::make_shared<Library>();
+        nextSettings->files.push_back(first);
+        auto& entry = nextSettings->tips.entries[std::stoi(first.stem().wstring())];
+        entry.lines = {"edited"};
+        entry.chance = 100;
+        entry.layout = {false,0,50,20,0,0,200};
+        player->edits.store(nextSettings);
+        send("Loading Menu",true);
+        display(&animated);
+        CHECK(view.rendered=="edited" && player->current==first && !player->edits.load());
+        CHECK(!player->layout.fit && player->layout.left==50);
+        send("Loading Menu",false);
     }
 }
 }
 
 int wmain(int argc, wchar_t** argv) {
+    if (argc == 3 && !wcscmp(argv[1], L"preview")) {
+        ComPtr<ID3D11Device> device;
+        CHECK(SUCCEEDED(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_WARP,nullptr,0,nullptr,0,
+              D3D11_SDK_VERSION,&device,nullptr,nullptr)));
+        static Editor editor;
+        static Updates channel;
+        editor.options.folder = fs::path(argv[2]) / "Images";
+        editor.options.tooltipFile = fs::path(argv[2]) / "Tooltips.xml";
+        editor.screen = {2560,1440,DXGI_FORMAT_R8G8B8A8_UNORM};
+        editor.preview.device = device;
+        editor.updates = &channel;
+        auto original = EditorFile::read(editor.options.tooltipFile);
+        editor.refresh(false);
+        CHECK(editor.xml.writable && !editor.files.empty());
+        for (int i=0; i<int(editor.files.size()); ++i) {
+            if (i) editor.select(i);
+            auto& p = editor.preview;
+            CHECK(p.resource);
+            if (p.animated) {
+                Image next;
+                for (int j=0; j<500 && next.pixels.empty(); ++j) {
+                    Sleep(5);
+                    next = p.animation.poll(UINT64_MAX);
+                }
+                CHECK(!next.pixels.empty() && next.target == p.size);
+            }
+            std::printf("PASS: preview %03d %ux%u animated=%d, %zu tips\n",editor.slot,
+                        p.size.width,p.size.height,p.animated,editor.draft.lines.size());
+        }
+        editor.preview.clear();
+        CHECK(!channel.load() && original == EditorFile::read(editor.options.tooltipFile));
+        return 0;
+    }
     if ((argc == 3 || argc == 4) && !wcscmp(argv[1], L"image")) {
         checkRenderer(Options{}, argv[2], argc == 4 ? argv[3] : L"");
         return 0;

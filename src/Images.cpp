@@ -117,7 +117,7 @@ Placement GifLayout::place(Target out, UINT w, UINT h) const {
     const UINT aw = inset ? out.width - left - right : out.width;
     const UINT ah = inset ? out.height - top - bottom : out.height;
     double scale = std::min(double(aw) / w, double(ah) / h);
-    if (!fit) scale = std::min(1.0, scale);
+    if (!fit) scale = std::min(percent / 100.0, scale);
     const UINT dw = std::max(1u, UINT(w * scale + .5));
     const UINT dh = std::max(1u, UINT(h * scale + .5));
     const unsigned anchor = fit || position > 8 ? 4 : position;
@@ -178,7 +178,11 @@ Image decode(const fs::path& file, Target target, bool nativeGif, GifLayout layo
                                                WICDecodeMetadataCacheOnDemand, &decoder)) ||
         FAILED(decoder->GetContainerFormat(&container)) || container != GUID_ContainerFormatPng ||
         FAILED(decoder->GetFrame(0, &frame))) return {};
-    return resize(wic.Get(), frame.Get(), file, target);
+    if (nativeGif && !layout.fit) {
+        if (FAILED(frame->GetSize(&target.width, &target.height)) || !target.supported()) return {};
+        return resize(wic.Get(), frame.Get(), file, target);
+    }
+    return resize(wic.Get(), frame.Get(), file, target, layout);
 }
 
 static UINT metadata(IWICMetadataQueryReader* reader, const wchar_t* key, UINT fallback = 0) {
