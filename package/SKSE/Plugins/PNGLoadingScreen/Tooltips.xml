@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- PNG와 GIF, QHD와 FHD가 같은 번호를 공유합니다. -->
+<!-- PNG와 GIF, QHD와 FHD가 같은 번호를 공유합니다. 001~999는 세 자리, 1000만 네 자리로 씁니다. -->
 <!-- chance는 0~100 사이의 정수입니다. 0은 기본 설명, 100은 항상 커스텀 설명입니다. -->
 <!-- Image에 chance가 없으면 Tooltips의 공통 확률을 사용합니다. -->
 <Tooltips chance="100">
@@ -27,5 +27,6 @@
     <Tip>여기에 003번 GIF의 설명을 적으세요.</Tip>
   </Image>
   <Image id="004" fit="OFF" position="left" margin="40"/>
+  <Image id="1000" chance="100"><Tip>여기에 1000번 이미지의 설명을 적으세요.</Tip></Image>
   -->
 </Tooltips>

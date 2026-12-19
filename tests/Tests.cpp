@@ -39,7 +39,7 @@ void checkGif(const fs::path& dir) {
     gifFixture(file);
     gifFixture(dir / "001.gif");
     fixture(dir / "001.png");
-    gifFixture(dir / "101.gif");
+    gifFixture(dir / "1001.gif");
     gifFixture(dir / "3.gif");
     const auto files = findImages(dir);
     CHECK(files.size() == 2 && files[0].extension() == ".png" && files[1] == file);
@@ -207,13 +207,13 @@ void checkExports() {
     se::Interface api{0, se::runtime, 0, 0, [](se::u32 id) -> void* { return id == 5 ? &bus : nullptr; },
                       []() { return 7u; }};
     auto version = reinterpret_cast<const se::VersionData*>(GetProcAddress(dll,"SKSEPlugin_Version"));
-    CHECK(version && version->dataVersion == 1 && version->pluginVersion == 0x900);
+    CHECK(version && version->dataVersion == 1 && version->pluginVersion == 0xA00);
     CHECK(!std::strcmp(version->name,"PNGLoadingScreen") && !version->independence && !version->independenceEx);
     CHECK(version->compatible[0]==0x01050610 && version->compatible[1]==0x01064920 && !version->compatible[2]);
     api.game = 0x01064920;
-    CHECK(load(&api) && query(&api,&info) && info.version == 0x900);
+    CHECK(load(&api) && query(&api,&info) && info.version == 0xA00);
     api.game = se::runtime;
-    CHECK(query(&api, &info) && load(&api) && info.infoVersion == 1 && info.version == 0x900);
+    CHECK(query(&api, &info) && load(&api) && info.infoVersion == 1 && info.version == 0xA00);
     for (auto other : {0u,0x01064921u,0x010649b1u,0x01062800u,0x01070680u}) {
         api.game = other;
         CHECK(!query(&api, &info) && !load(&api));
@@ -224,8 +224,44 @@ void checkExports() {
     FreeLibrary(dll);
 }
 
+void checkCapacity(const fs::path& all) {
+    fs::create_directories(all);
+    std::string xml = "<Tooltips chance='100'>";
+    for (int i = 0; i <= 1001; ++i) {
+        char id[8];
+        std::snprintf(id, sizeof id, "%03d", i);
+        if (i%2) gifFixture(all / (std::string(id)+".gif"));
+        else fixture(all / (std::string(id)+".png"));
+        xml += std::string("<Image id='")+id+"' fit='OFF' position='right'><Tip>"+
+               std::string(1100,'a')+id+"</Tip></Image>";
+    }
+    gifFixture(all / "1000.gif");
+    auto files = findImages(all);
+    CHECK(files.size()==1000 && files.back().filename()=="1000.png");
+    for (int i=1; i<=1000; ++i) {
+        CHECK(files[i-1].stem()==slotName(i) && slotNumber(files[i-1].stem().native())==i);
+    }
+    xml += "<Image id='0001'/></Tooltips>";
+    auto path = all / "Tooltips.xml";
+    std::ofstream(path,std::ios::binary) << xml;
+    EditorFile editor;
+    CHECK(xml.size()>1024*1024 && editor.open(path));
+    CHECK(editor.tips.configured==1000 && editor.tips.ignored==3 && !editor.tips.duplicates);
+    auto last = editor.tips.entries[1000];
+    last.lines = {"천 번째 & 마지막"};
+    CHECK(editor.save(1001,last)==EditorFile::Save::invalid);
+    CHECK(editor.save(1000,last)==EditorFile::Save::ok);
+    Tooltips tips;
+    CHECK(tips.load(path) && tips.configured==1000 && tips.entries[999].lines.front().ends_with("999"));
+    CHECK(tips.layoutFor("1000.png").position==5 && !tips.layoutFor("1000.GIF").fit);
+    std::mt19937 rng(1);
+    auto line = tips.pick("1000.GIF",rng);
+    CHECK(line && last.lines.front()==line && !tips.pick("1001.png",rng) && !tips.pick("0001.png",rng));
+    std::puts("PASS: 1000 mixed slots, numeric order, PNG priority, large XML, layout and tip round-trip");
+}
+
 Options checkImages(bool minimize) {
-    auto data = fs::absolute(L"build/test-data");
+    auto data = fs::absolute(L"build/test-data-1000");
     checkGif(data / "gif");
     auto root = data / L"한글 경로";
     auto folder = root / (minimize ? L"QHD" : L"FHD");
@@ -242,20 +278,12 @@ Options checkImages(bool minimize) {
     auto file = folder / L"001.PNG";
     fixture(file);
     fixture(folder / "100.png");
-    for (auto name : {"1.png", "01.png", "0011.png", "000.png", "101.png", "999.png",
+    for (auto name : {"1.png", "01.png", "0011.png", "000.png", "1001.png", "9999.png", "0001.png",
                       "0a1.png", "003.png.jpg", "fake.jpg", "sub/005.png"}) fixture(folder / name);
     std::ofstream(folder / "047.png") << "invalid";
     const auto files = findImages(folder);
     CHECK(files.size() == 3 && files.front() == file && files.back().filename() == "100.png");
     CHECK(findImages(folder / "missing").empty());
-    auto all = data / "all";
-    fs::create_directories(all);
-    for (int i = 0; i <= 101; ++i) {
-        char name[16];
-        std::snprintf(name, sizeof name, "%03d.png", i);
-        fixture(all / name);
-    }
-    CHECK(findImages(all).size() == 100);
     Target t{2, 3, DXGI_FORMAT_R8G8B8A8_UNORM};
     CHECK(decode(folder / "fake.jpg", t).pixels.empty());
     CHECK(decode(folder / "047.png", t).pixels.empty());
@@ -406,7 +434,8 @@ void bind(MenuAPI& api) {
     };
     api.button = [](const char* title,Point) {
         if (disabled) return false;
-        return (frame==12 && !std::strcmp(title,"INI 저장")) ||
+        return (frame>=7 && frame<=9 && !std::strcmp(title,"이동")) ||
+               (frame==12 && !std::strcmp(title,"INI 저장")) ||
                (frame==3 && !std::strcmp(title,"XML 저장")) || (frame==4 && !std::strcmp(title,">")) ||
                (frame==5 && !std::strcmp(title,"GIF 일시정지")) || (frame==6 && !std::strcmp(title,"GIF 재생"));
     };
@@ -421,7 +450,11 @@ void bind(MenuAPI& api) {
         *v = !std::strcmp(id,"##chance") ? 73 : 200;
         return true;
     };
-    api.input = [](const char*,int*,int,int,int){return false;};
+    api.input = [](const char* name,int* value,int,int,int) {
+        if (disabled || frame<7 || frame>9 || std::strcmp(name,"번호")) return false;
+        *value = frame==7 ? 1 : frame==8 ? 500 : 1000;
+        return true;
+    };
     api.inputText = [](const char*,char*,size_t,int,void*,void*){return false;};
     api.edit = [](const char*,char* b,size_t n,Point,int,void*,void*) {
         if (frame!=1 || disabled) return false;
@@ -460,7 +493,7 @@ void bind(MenuAPI& api) {
 }
 
 void checkEditor(ID3D11Device* device) {
-    auto dir = fs::absolute("build/test-data/editor");
+    auto dir = fs::absolute("build/test-data-1000/editor");
     Options opt;
     opt.folder = dir;
     opt.tooltipFile = dir / "Tooltips.xml";
@@ -473,10 +506,10 @@ void checkEditor(ID3D11Device* device) {
     opt.folder = readOptions(dir).folder;
     fs::create_directories(opt.directory());
     fixture(opt.directory() / "001.png");
-    gifFixture(opt.directory() / "100.gif");
+    gifFixture(opt.directory() / "1000.gif");
     gifFixture(opt.directory() / "001.gif");
-    gifFixture(opt.directory() / "101.gif");
-    const std::string kept = R"(<Image id="100" chance="83"><Tip><![CDATA[한글 <Image/>]]></Tip></Image>)";
+    gifFixture(opt.directory() / "1001.gif");
+    const std::string kept = R"(<Image id="1000" chance="83"><Tip><![CDATA[한글 <Image/>]]></Tip></Image>)";
     std::string original = "\xef\xbb\xbf<Tooltips chance='42'>\n<!-- <Image id='003'/> -->\n" +
         kept + "\n<Image id='001' description='>' />\n</Tooltips>";
     std::ofstream(opt.tooltipFile,std::ios::binary) << original;
@@ -525,7 +558,7 @@ void checkEditor(ID3D11Device* device) {
     CHECK(parseIni(e.ini.updated("images")).folder=="images");
     CHECK(!IniEditor::valid("\n[Other]") && !IniEditor::valid("  "));
     std::puts("PASS: INI and XML pages, five settings, live chance/mode, restart guard, backup and conflict detection");
-    for (int i=1; i<=6; ++i) {
+    for (int i=1; i<=9; ++i) {
         mockui::frame = i;
         mockui::callback();
         CHECK(mockui::ids == 0 && mockui::images == i && e.files.size()==2);
@@ -538,9 +571,11 @@ void checkEditor(ID3D11Device* device) {
             CHECK(EditorFile::read(opt.tooltipFile) == original);
         }
         if (i==3) CHECK(!e.dirty && updates.load());
-        if (i==4) CHECK(e.slot == 100 && e.preview.animated && e.draft.chance == 83);
+        if (i==4) CHECK(e.slot == 1000 && e.preview.animated && e.draft.chance == 83);
         if (i==5) CHECK(e.preview.paused);
         if (i==6) CHECK(!e.preview.paused);
+        if (i==7 || i==8) CHECK(e.slot==1 && !e.preview.animated);
+        if (i==9) CHECK(e.slot==1000 && e.preview.animated);
     }
     auto updated = updates.exchange(nullptr);
     CHECK(updated && updated->files.size()==2);
@@ -564,8 +599,8 @@ void checkEditor(ID3D11Device* device) {
         CHECK(EditorFile::read(opt.tooltipFile)==xml);
     }
     std::ofstream(opt.tooltipFile)<<"<Tooltips chance='0'/>";
-    CHECK(x.open(opt.tooltipFile) && x.save(100,entry)==EditorFile::Save::ok);
-    CHECK(x.tips.entries[100].chance == 73 && x.tips.defaultChance==0);
+    CHECK(x.open(opt.tooltipFile) && x.save(1000,entry)==EditorFile::Save::ok);
+    CHECK(x.tips.entries[1000].chance == 73 && x.tips.defaultChance==0);
     Tooltips::Entry fresh;
     CHECK(x.save(3,fresh)==EditorFile::Save::ok && x.tips.entries[3].defined);
     CHECK(x.tips.entries[3].chance==0 && x.tips.entries[3].inherited && x.tips.entries[3].lines.empty());
@@ -593,7 +628,7 @@ void checkRenderer(Options opt, const fs::path& realImage = {}, const fs::path& 
     methods[16] = reinterpret_cast<void*>(MovieView::set);
     methods[17] = reinterpret_cast<void*>(MovieView::get);
     if (realImage.empty()) checkEditor(device.Get());
-    if (realImage.empty()) checkLayouts(fs::absolute(L"build/test-data"),device.Get(),context.Get());
+    if (realImage.empty()) checkLayouts(fs::absolute(L"build/test-data-1000"),device.Get(),context.Get());
     if (!realImage.empty()) {
         Background bg;
         CHECK(bg.initialize(chain.Get(), true));
@@ -645,7 +680,7 @@ void checkRenderer(Options opt, const fs::path& realImage = {}, const fs::path& 
             Tooltips tips;
             CHECK(tips.load(xml));
             int slot = std::stoi(realImage.stem().wstring());
-            CHECK(slot > 0 && slot <= 100 && !tips.entries[slot].lines.empty());
+            CHECK(slot > 0 && slot <= maxSlot && !tips.entries[slot].lines.empty());
             D3D11_TEXTURE2D_DESC d{};
             surface.buffer->GetDesc(&d);
             d.Width = 2560;
@@ -864,7 +899,7 @@ void checkRenderer(Options opt, const fs::path& realImage = {}, const fs::path& 
     wait();
     send("Loading Menu", false);
     // Use dummy save/co-save files only. Feed paths as SKSE notifications.
-    for (const char* path : {"build/test-data/sentinel.ess", "build/test-data/sentinel.skse"}) {
+    for (const char* path : {"build/test-data-1000/sentinel.ess", "build/test-data-1000/sentinel.skse"}) {
         std::ofstream(path, std::ios::binary) << "untouched";
         auto stamp = fs::last_write_time(path);
         notifySKSE(4, const_cast<char*>(path));
@@ -886,7 +921,7 @@ void checkRenderer(Options opt, const fs::path& realImage = {}, const fs::path& 
 
     // Force the selected slot to be animated. Test the background worker, timer,
     // dynamic GPU updates, cancellation, and restart from frame zero.
-    player->pending = decode(fs::absolute(L"build/test-data/gif/017.GIF"), player->background.source, true);
+    player->pending = decode(fs::absolute(L"build/test-data-1000/gif/017.GIF"), player->background.source, true);
     player->files.clear();
     notifySKSE(se::preLoadGame);
     send("Loading Menu", true);
@@ -1077,7 +1112,7 @@ int wmain(int argc, wchar_t** argv) {
     checkMenuLocator(se::ae1170);
     if (!wcscmp(argv[1], L"random")) {
         auto opt = checkImages(true);
-        auto data = fs::absolute(L"build/test-data");
+        auto data = fs::absolute(L"build/test-data-1000");
         auto ini = data / "SKSE/Plugins/PNGLoadingScreen.ini";
         for (const char* value : {"-1", "101", "abc", "80%"}) {
             std::ofstream(ini) << "[General]\nMinimizeRendering=RANDOM\nCustomScreenChance=" << value;
@@ -1096,8 +1131,9 @@ int wmain(int argc, wchar_t** argv) {
         return 0;
     }
     auto options = checkImages(wcscmp(argv[1], L"off") != 0);
+    if (!wcscmp(argv[1], L"on")) checkCapacity(fs::absolute(L"build/test-data-1000/all"));
     if (!wcscmp(argv[1], L"legacy")) {
-        auto data = fs::absolute(L"build/test-data");
+        auto data = fs::absolute(L"build/test-data-1000");
         std::ofstream(data / "SKSE/Plugins/PNGLoadingScreen.ini", std::ios::app) << "TooltipRenderer=OVERLAY\n";
         options = readOptions(data);
     }

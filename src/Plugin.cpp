@@ -43,7 +43,7 @@ void startLog() {
     logPath = dir / LR"(My Games\Skyrim Special Edition\SKSE\PNGLoadingScreen.log)";
     FILE* out = nullptr;
     if (!_wfopen_s(&out, logPath.c_str(), L"wb") && out) std::fclose(out);
-    log("PNGLoadingScreen 0.9.0 / Steam %s", runtimeInfo->version);
+    log("PNGLoadingScreen 0.10.0 / Steam %s", runtimeInfo->version);
 }
 
 // Install only if the slot is unchanged. Chain earlier menu hooks.
@@ -172,7 +172,7 @@ struct Player final : se::Sink {
         else log("Tooltips.xml missing or invalid. Keeping game text.");
         files = findImages(options.directory());
         const bool available = editor.connect(GetModuleHandleW(L"SKSEMenuFramework.dll"));
-        if (files.empty() && !available) { log("No PNG/GIF in slots 001..100. Original loading menu retained."); return false; }
+        if (files.empty() && !available) { log("No PNG/GIF in slots 001..1000. Original loading menu retained."); return false; }
         if (!background.initialize(swap, options.qhd)) {
             log("D3D11 initialization failed.");
             return false;

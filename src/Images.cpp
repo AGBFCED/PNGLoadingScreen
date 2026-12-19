@@ -1,7 +1,6 @@
 #include "Images.h"
 #include <wincodec.h>
 #include <algorithm>
-#include <array>
 #include <charconv>
 #include <fstream>
 #include <string>
@@ -87,18 +86,16 @@ Options parseIni(const std::string& text) {
 }
 
 std::vector<fs::path> findImages(const fs::path& folder) {
-    std::array<fs::path, 100> slots{};
+    std::vector<fs::path> slots(maxSlot);
     std::error_code ec;
     for (fs::directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec)) {
         const auto name = it->path().filename().wstring();
-        if (name.size() != 7) continue;
-        bool gif = !_wcsicmp(name.c_str() + 3, L".gif");
-        if (!gif && _wcsicmp(name.c_str() + 3, L".png")) continue;
-        if (!std::all_of(name.begin(), name.begin() + 3, [](wchar_t c) {
-            return c >= L'0' && c <= L'9';
-        })) continue;
-        const unsigned n = (name[0] - L'0') * 100 + (name[1] - L'0') * 10 + (name[2] - L'0');
-        if (n < 1 || n > slots.size() || (gif && !slots[n - 1].empty())) continue;
+        if (name.size() != 7 && name.size() != 8) continue;
+        auto extension = name.c_str() + name.size() - 4;
+        bool gif = !_wcsicmp(extension, L".gif");
+        if (!gif && _wcsicmp(extension, L".png")) continue;
+        const int n = slotNumber(std::wstring_view(name).substr(0, name.size()-4));
+        if (!n || (gif && !slots[n - 1].empty())) continue;
         std::error_code err;
         if (fs::is_regular_file(it->symlink_status(err))) slots[n - 1] = it->path();
     }

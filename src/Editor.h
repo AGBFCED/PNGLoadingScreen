@@ -134,7 +134,7 @@ struct Editor {
     Updates* updates{};
     std::vector<fs::path> files;
     std::string names;
-    int index = 0, slot = 0, lastFrame = -1;
+    int index = 0, slot = 0, jump = 1, lastFrame = -1;
     Tooltips::Entry draft;
     std::vector<std::vector<char>> buffers;
     bool dirty = false, drag = false;
@@ -179,7 +179,7 @@ struct Editor {
         buffers.clear();
         if (files.empty()) return;
         index = std::clamp(i,0,int(files.size())-1);
-        slot = std::stoi(files[index].stem().wstring());
+        jump = slot = slotNumber(files[index].stem().native());
         draft = xml.tips.entries[slot];
         if (draft.inherited) draft.chance = xml.tips.defaultChance;
         for (const auto& s : draft.lines) buffer(s);
@@ -198,7 +198,7 @@ struct Editor {
         for (int i=0; i<int(files.size()); ++i) {
             names += files[i].filename().string();
             names += '\0';
-            if (std::stoi(files[i].stem().wstring()) == previous) selected = i;
+            if (slotNumber(files[i].stem().native()) == previous) selected = i;
         }
         select(selected);
         if (valid && apply) publish();
@@ -371,10 +371,26 @@ struct Editor {
             ui.next();
         }
         bool rescan = ui.button("다시 읽기",{});
+        if (files.size() > 1) {
+            ui.width(std::max(110.f,ui.space().x*.30f));
+            ui.input("번호",&jump,1,10,0);
+            ui.next();
+            if (ui.button("이동",{})) {
+                auto it = std::lower_bound(files.begin(),files.end(),jump,[](const fs::path& file,int id) {
+                    return slotNumber(file.stem().native()) < id;
+                });
+                if (it == files.end() || slotNumber(it->stem().native()) != jump)
+                    status = "해당 번호의 파일이 없습니다.";
+                else {
+                    select(int(it-files.begin()));
+                    if (xml.writable) status = "";
+                }
+            }
+        }
         ui.enable();
         if (rescan) refresh(true);
         if (!slot) {
-            ui.label("선택한 폴더에 001~100 번호의 PNG 또는 GIF를 넣고 다시 읽으세요.");
+            ui.label("선택한 폴더에 001~1000 번호의 PNG 또는 GIF를 넣고 다시 읽으세요.");
             return;
         }
         ui.disable(!dirty || !xml.writable);

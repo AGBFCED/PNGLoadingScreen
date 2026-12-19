@@ -6,12 +6,32 @@
 #include <filesystem>
 #include <vector>
 #include <memory>
+#include <string>
+#include <string_view>
 
 namespace png {
 namespace fs = std::filesystem;
 using Microsoft::WRL::ComPtr;
 
 enum class Rendering { minimize, full, random };
+
+inline constexpr int maxSlot = 1000;
+// Keep existing three-digit IDs. Only the last slot needs a fourth digit.
+constexpr int slotNumber(std::wstring_view s) noexcept {
+    if (s.size() != 3 && s.size() != 4) return 0;
+    if (s.size() == 4 && s.front() == L'0') return 0;
+    int n = 0;
+    for (auto c : s) {
+        if (c < L'0' || c > L'9') return 0;
+        n = n * 10 + (c - L'0');
+    }
+    return n <= maxSlot ? n : 0;
+}
+inline std::string slotName(int n) {
+    auto digits = std::to_string(n);
+    if (digits.size() < 3) digits.insert(0, 3 - digits.size(), '0');
+    return digits;
+}
 
 struct Options {
     bool enabled = true;

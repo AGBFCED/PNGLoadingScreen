@@ -1,6 +1,5 @@
 #pragma once
 #include "Images.h"
-#include <array>
 #include <random>
 #include <string>
 #include <string_view>
@@ -19,7 +18,8 @@ struct Tooltips {
         bool inherited = true;
         unsigned ordinal = 0;
     };
-    std::array<Entry, 101> entries{};
+    static constexpr size_t maxBytes = 8 * 1024 * 1024;
+    std::vector<Entry> entries = std::vector<Entry>(maxSlot + 1);
     unsigned configured = 0;
     unsigned ignored = 0;
     unsigned invalidLayouts = 0;

@@ -6,7 +6,7 @@
 
 namespace png {
 namespace {
-int number(std::wstring_view value) {
+int parseChance(std::wstring_view value) {
     if (value.empty() || value.size() > 3) return -1;
     int n = 0;
     for (wchar_t c : value) {
@@ -83,17 +83,17 @@ bool parse(IXmlReader* r, Tooltips& result) {
             const bool empty = r->IsEmptyElement() != FALSE;
             if (depth == 0 && tag == L"Tooltips") {
                 root = true;
-                defaultChance = number(attribute(r, L"chance", L"100"));
+                defaultChance = parseChance(attribute(r, L"chance", L"100"));
                 if (defaultChance < 0) return false;
                 result.defaultChance = defaultChance;
             } else if (depth == 1 && tag == L"Image") {
                 ++ordinal;
                 slot = 0;
                 const auto id = attribute(r, L"id");
-                int n = id.size() == 3 ? number(id) : -1;
+                int n = slotNumber(id);
                 bool inherited = r->MoveToAttributeByName(L"chance", nullptr) != S_OK;
                 if (!inherited) r->MoveToElement();
-                int chance = number(attribute(r, L"chance", std::to_wstring(defaultChance)));
+                int chance = parseChance(attribute(r, L"chance", std::to_wstring(defaultChance)));
                 if (n <= 0 || result.entries[n].defined) {
                     if (n > 0) result.duplicates = true;
                     ++result.ignored;
@@ -136,12 +136,12 @@ bool parse(IXmlReader* r, Tooltips& result) {
 }
 
 bool Tooltips::load(const fs::path& path) noexcept {
-    *this = {};
     try {
+        *this = {};
         // Read only a local file. No DTD, external entities or remote includes.
         std::ifstream input(path, std::ios::binary | std::ios::ate);
         auto len = input.tellg();
-        if (!input || len <= 0 || len > 1024 * 1024) return false;
+        if (!input || len <= 0 || len > std::streamoff(maxBytes)) return false;
         std::string bytes(static_cast<size_t>(len), '\0');
         if (!input.seekg(0).read(bytes.data(), len)) return false;
         return readXml(bytes);
@@ -149,9 +149,9 @@ bool Tooltips::load(const fs::path& path) noexcept {
 }
 
 bool Tooltips::readXml(std::string_view bytes) noexcept {
-    *this = {};
     try {
-        if (bytes.empty() || bytes.size() > 1024 * 1024) return false;
+        *this = {};
+        if (bytes.empty() || bytes.size() > maxBytes) return false;
         ComPtr<IStream> stream;
         stream.Attach(SHCreateMemStream(reinterpret_cast<const BYTE*>(bytes.data()), UINT(bytes.size())));
         ComPtr<IXmlReader> reader;
@@ -168,15 +168,13 @@ bool Tooltips::readXml(std::string_view bytes) noexcept {
 
 GifLayout Tooltips::layoutFor(const fs::path& file) const {
     if (_wcsicmp(file.extension().c_str(), L".gif") && _wcsicmp(file.extension().c_str(), L".png")) return {};
-    const auto stem = file.stem().wstring();
-    const int n = stem.size() == 3 ? number(stem) : -1;
+    const int n = slotNumber(file.stem().native());
     return n > 0 ? entries[n].layout : GifLayout{};
 }
 
 const char* Tooltips::pick(const fs::path& file, std::mt19937& rng, Roll* result) const {
     if (result) *result = {};
-    const auto stem = file.stem().wstring();
-    const int n = stem.size() == 3 ? number(stem) : -1;
+    const int n = slotNumber(file.stem().native());
     if (n <= 0) return nullptr;
     const auto& entry = entries[n];
     if (entry.lines.empty()) return nullptr;

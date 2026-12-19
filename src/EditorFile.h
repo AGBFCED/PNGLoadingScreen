@@ -19,21 +19,21 @@ struct SettingsFile {
     fs::path path;
     std::optional<std::string> original;
     enum class Save { ok, conflict, invalid, io };
-    static std::optional<std::string> read(const fs::path& file) {
+    static std::optional<std::string> read(const fs::path& file, size_t limit = 1024 * 1024) {
         if (!fs::exists(file)) return {};
         std::ifstream in(file, std::ios::binary | std::ios::ate);
         auto size = in.tellg();
-        if (!in || size < 0 || size > 1024 * 1024) throw std::runtime_error("Settings file read");
+        if (!in || size < 0 || size > std::streamoff(limit)) throw std::runtime_error("Settings file read");
         std::string bytes(size_t(size), '\0');
         if (!in.seekg(0).read(bytes.data(), size)) throw std::runtime_error("Settings file read");
         return bytes;
     }
 
 
-    Save commit(std::string bytes) noexcept {
-        if (bytes.empty() || bytes.size() > 1024 * 1024) return Save::invalid;
+    Save commit(std::string bytes, size_t limit = 1024 * 1024) noexcept {
+        if (bytes.empty() || bytes.size() > limit) return Save::invalid;
         try {
-            if (read(path) != original) return Save::conflict;
+            if (read(path,limit) != original) return Save::conflict;
             fs::create_directories(path.parent_path());
             // Create a unique sibling without truncating a pre-existing file.
             auto tmp = path;
@@ -49,18 +49,18 @@ struct SettingsFile {
             bool good = WriteFile(h, bytes.data(), DWORD(bytes.size()), &written, nullptr) &&
                         written == bytes.size() && FlushFileBuffers(h);
             CloseHandle(h);
-            if (!good || read(tmp) != bytes) return Save::io;
-            if (read(path) != original) return Save::conflict;
+            if (!good || read(tmp,limit) != bytes) return Save::io;
+            if (read(path,limit) != original) return Save::conflict;
             if (original) {
                 auto backup = path;
                 backup += L".bak";
-                if (!CopyFileW(path.c_str(), backup.c_str(), FALSE) || read(backup) != original) return Save::io;
+                if (!CopyFileW(path.c_str(), backup.c_str(), FALSE) || read(backup,limit) != original) return Save::io;
             }
-            if (read(path) != original) return Save::conflict;
+            if (read(path,limit) != original) return Save::conflict;
             DWORD flags = MOVEFILE_WRITE_THROUGH | (original ? MOVEFILE_REPLACE_EXISTING : 0);
             if (!MoveFileExW(tmp.c_str(), path.c_str(), flags)) return Save::io;
             cleanup.active = false;
-            if (read(path) != bytes) return Save::io;
+            if (read(path,limit) != bytes) return Save::io;
             original = std::move(bytes);
             return Save::ok;
         } catch (...) { return Save::io; }
@@ -74,7 +74,7 @@ struct EditorFile : SettingsFile {
     bool open(const fs::path& file) {
         writable = false;
         path = file;
-        original = read(path);
+        original = read(path,Tooltips::maxBytes);
         tips = {};
         if (original && (!tips.readXml(*original) || original->find('\0') != std::string::npos ||
                          tips.duplicates || !MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS,
@@ -87,9 +87,9 @@ struct EditorFile : SettingsFile {
         static constexpr const char* names[]{"top-left","top","top-right","left","center","right",
                                               "bottom-left","bottom","bottom-right"};
         const auto& p = entry.layout;
-        if (id < 1 || id > 100 || p.position >= 9 || entry.chance < 0 || entry.chance > 100)
+        if (id < 1 || id > maxSlot || p.position >= 9 || entry.chance < 0 || entry.chance > 100)
             throw std::runtime_error("Invalid setting");
-        std::string tag = "<Image id=\"" + std::to_string(id+1000).substr(1) + "\"";
+        std::string tag = "<Image id=\"" + slotName(id) + "\"";
         auto attr = [&](const char* key, const std::string& value) {
             tag += " " + std::string(key) + "=\"" + value + "\"";
         };
@@ -154,7 +154,7 @@ struct EditorFile : SettingsFile {
     }
 
     Save save(int id, const Tooltips::Entry& entry) noexcept {
-        if (!writable || id < 1 || id > 100) return Save::invalid;
+        if (!writable || id < 1 || id > maxSlot) return Save::invalid;
         try {
             auto bytes = patch(original.value_or("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\r\n<Tooltips/>\r\n"),
                                tips.entries[id].ordinal, encode(id, entry));
@@ -163,7 +163,7 @@ struct EditorFile : SettingsFile {
             auto& stored = checked.entries[id];
             if (!stored.defined || stored.lines != entry.lines || stored.layout != entry.layout ||
                 stored.chance != (entry.inherited ? checked.defaultChance : entry.chance)) return Save::invalid;
-            auto result = commit(std::move(bytes));
+            auto result = commit(std::move(bytes),Tooltips::maxBytes);
             if (result != Save::ok) return result;
             tips = std::move(checked);
             return Save::ok;
