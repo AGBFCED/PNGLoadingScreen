@@ -6,6 +6,7 @@
 #include <fstream>
 #include <string>
 #include <stdexcept>
+#include <sstream>
 
 namespace png {
 namespace {
@@ -27,11 +28,20 @@ struct Apartment {
 }
 
 Options readOptions(const fs::path& data) {
-    Options out;
-    out.tooltipFile = data / LR"(SKSE\Plugins\PNGLoadingScreen\Tooltips.xml)";
     auto ini = data / LR"(SKSE\Plugins\PNGLoadingScreen.ini)";
     std::ifstream input(ini, std::ios::binary);
     if (!input && fs::exists(ini)) throw std::runtime_error("Cannot read INI");
+    std::string text{std::istreambuf_iterator<char>(input),std::istreambuf_iterator<char>()};
+    auto out = parseIni(text);
+    out.iniFile = ini;
+    out.tooltipFile = data / LR"(SKSE\Plugins\PNGLoadingScreen\Tooltips.xml)";
+    out.folder = (data / out.folder).lexically_normal();
+    return out;
+}
+
+Options parseIni(const std::string& text) {
+    Options out;
+    std::istringstream input(text);
     std::string line;
     bool general = false;
     while (std::getline(input, line)) {
@@ -73,7 +83,6 @@ Options readOptions(const fs::path& data) {
             out.folder = fs::path(std::u8string(value.begin(), value.end()));
         }
     }
-    out.folder = (data / out.folder).lexically_normal();
     return out;
 }
 

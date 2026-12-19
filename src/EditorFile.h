@@ -15,21 +15,61 @@ struct Library {
 // holds a pointer into the current XML or the prefetch worker is choosing.
 using Updates = std::atomic<std::shared_ptr<Library>>;
 
-struct EditorFile {
+struct SettingsFile {
     fs::path path;
     std::optional<std::string> original;
-    Tooltips tips;
-    bool writable = false;
-
+    enum class Save { ok, conflict, invalid, io };
     static std::optional<std::string> read(const fs::path& file) {
         if (!fs::exists(file)) return {};
         std::ifstream in(file, std::ios::binary | std::ios::ate);
         auto size = in.tellg();
-        if (!in || size < 0 || size > 1024 * 1024) throw std::runtime_error("XML size or access");
+        if (!in || size < 0 || size > 1024 * 1024) throw std::runtime_error("Settings file read");
         std::string bytes(size_t(size), '\0');
-        if (!in.seekg(0).read(bytes.data(), size)) throw std::runtime_error("XML read");
+        if (!in.seekg(0).read(bytes.data(), size)) throw std::runtime_error("Settings file read");
         return bytes;
     }
+
+
+    Save commit(std::string bytes) noexcept {
+        if (bytes.empty() || bytes.size() > 1024 * 1024) return Save::invalid;
+        try {
+            if (read(path) != original) return Save::conflict;
+            fs::create_directories(path.parent_path());
+            // Create a unique sibling without truncating a pre-existing file.
+            auto tmp = path;
+            tmp += L".tmp." + std::to_wstring(GetCurrentProcessId()) + L"." + std::to_wstring(GetTickCount64());
+            auto h = CreateFileW(tmp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+            if (h == INVALID_HANDLE_VALUE) return Save::io;
+            struct Temp {
+                fs::path& file;
+                bool active = true;
+                ~Temp() { if (active) DeleteFileW(file.c_str()); }
+            } cleanup{tmp};
+            DWORD written = 0;
+            bool good = WriteFile(h, bytes.data(), DWORD(bytes.size()), &written, nullptr) &&
+                        written == bytes.size() && FlushFileBuffers(h);
+            CloseHandle(h);
+            if (!good || read(tmp) != bytes) return Save::io;
+            if (read(path) != original) return Save::conflict;
+            if (original) {
+                auto backup = path;
+                backup += L".bak";
+                if (!CopyFileW(path.c_str(), backup.c_str(), FALSE) || read(backup) != original) return Save::io;
+            }
+            if (read(path) != original) return Save::conflict;
+            DWORD flags = MOVEFILE_WRITE_THROUGH | (original ? MOVEFILE_REPLACE_EXISTING : 0);
+            if (!MoveFileExW(tmp.c_str(), path.c_str(), flags)) return Save::io;
+            cleanup.active = false;
+            if (read(path) != bytes) return Save::io;
+            original = std::move(bytes);
+            return Save::ok;
+        } catch (...) { return Save::io; }
+    }
+};
+
+struct EditorFile : SettingsFile {
+    Tooltips tips;
+    bool writable = false;
 
     bool open(const fs::path& file) {
         writable = false;
@@ -113,7 +153,6 @@ struct EditorFile {
         throw std::runtime_error("XML slot");
     }
 
-    enum class Save { ok, conflict, invalid, io };
     Save save(int id, const Tooltips::Entry& entry) noexcept {
         if (!writable || id < 1 || id > 100) return Save::invalid;
         try {
@@ -124,35 +163,8 @@ struct EditorFile {
             auto& stored = checked.entries[id];
             if (!stored.defined || stored.lines != entry.lines || stored.layout != entry.layout ||
                 stored.chance != (entry.inherited ? checked.defaultChance : entry.chance)) return Save::invalid;
-            if (read(path) != original) return Save::conflict;
-            fs::create_directories(path.parent_path());
-            // Create a unique sibling without truncating a pre-existing file.
-            auto tmp = path;
-            tmp += L".tmp." + std::to_wstring(GetCurrentProcessId()) + L"." + std::to_wstring(GetTickCount64());
-            auto h = CreateFileW(tmp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
-            if (h == INVALID_HANDLE_VALUE) return Save::io;
-            struct Temp {
-                fs::path& file;
-                bool active = true;
-                ~Temp() { if (active) DeleteFileW(file.c_str()); }
-            } cleanup{tmp};
-            DWORD written = 0;
-            bool good = WriteFile(h, bytes.data(), DWORD(bytes.size()), &written, nullptr) &&
-                        written == bytes.size() && FlushFileBuffers(h);
-            CloseHandle(h);
-            if (!good || read(tmp) != bytes) return Save::io;
-            if (read(path) != original) return Save::conflict;
-            if (original) {
-                auto backup = path;
-                backup += L".bak";
-                if (!CopyFileW(path.c_str(), backup.c_str(), FALSE) || read(backup) != original) return Save::io;
-            }
-            if (read(path) != original) return Save::conflict;
-            DWORD flags = MOVEFILE_WRITE_THROUGH | (original ? MOVEFILE_REPLACE_EXISTING : 0);
-            if (!MoveFileExW(tmp.c_str(), path.c_str(), flags)) return Save::io;
-            cleanup.active = false;
-            if (read(path) != bytes) return Save::io;
-            original = std::move(bytes);
+            auto result = commit(std::move(bytes));
+            if (result != Save::ok) return result;
             tips = std::move(checked);
             return Save::ok;
         } catch (...) { return Save::io; }

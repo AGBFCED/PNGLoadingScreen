@@ -206,9 +206,18 @@ void checkExports() {
     static se::Messaging bus{2, listen};
     se::Interface api{0, se::runtime, 0, 0, [](se::u32 id) -> void* { return id == 5 ? &bus : nullptr; },
                       []() { return 7u; }};
-    CHECK(query(&api, &info) && load(&api) && info.infoVersion == 1 && info.version == 0x800);
+    auto version = reinterpret_cast<const se::VersionData*>(GetProcAddress(dll,"SKSEPlugin_Version"));
+    CHECK(version && version->dataVersion == 1 && version->pluginVersion == 0x900);
+    CHECK(!std::strcmp(version->name,"PNGLoadingScreen") && !version->independence && !version->independenceEx);
+    CHECK(version->compatible[0]==0x01050610 && version->compatible[1]==0x01064920 && !version->compatible[2]);
     api.game = 0x01064920;
-    CHECK(!query(&api, &info) && !load(&api));
+    CHECK(load(&api) && query(&api,&info) && info.version == 0x900);
+    api.game = se::runtime;
+    CHECK(query(&api, &info) && load(&api) && info.infoVersion == 1 && info.version == 0x900);
+    for (auto other : {0u,0x01064921u,0x010649b1u,0x01062800u,0x01070680u}) {
+        api.game = other;
+        CHECK(!query(&api, &info) && !load(&api));
+    }
     api.game = se::runtime;
     api.isEditor = 1;
     CHECK(!query(&api, &info) && !load(&api));
@@ -389,15 +398,16 @@ void checkLayouts(const fs::path& dir, ID3D11Device* device, ID3D11DeviceContext
 namespace mockui {
 using Point = MenuAPI::Point;
 int frame = 0, disabled = 0, images = 0, ids = 0;
-MenuAPI::Callback callback{};
+MenuAPI::Callback callback{}, iniCallback{};
 void bind(MenuAPI& api) {
     api.add = [](const char* path,MenuAPI::Callback f) {
-        CHECK(std::string(path) == "PNG Loading Screen/이미지 편집");
-        callback = f;
+        if (std::string(path)=="PNG Loading Screen/INI 설정") iniCallback = f;
+        else { CHECK(std::string(path) == "PNG Loading Screen/XML 이미지 편집"); callback = f; }
     };
     api.button = [](const char* title,Point) {
         if (disabled) return false;
-        return (frame==3 && !std::strcmp(title,"XML 저장")) || (frame==4 && !std::strcmp(title,">")) ||
+        return (frame==12 && !std::strcmp(title,"INI 저장")) ||
+               (frame==3 && !std::strcmp(title,"XML 저장")) || (frame==4 && !std::strcmp(title,">")) ||
                (frame==5 && !std::strcmp(title,"GIF 일시정지")) || (frame==6 && !std::strcmp(title,"GIF 재생"));
     };
     api.checkbox = [](const char*,bool* value) {
@@ -406,11 +416,13 @@ void bind(MenuAPI& api) {
         return true;
     };
     api.slider = [](const char* id,int* v,int,int,const char*,int) {
+        if (frame==11 && !disabled) { *v = 88; return true; }
         if (frame!=1 || disabled) return false;
         *v = !std::strcmp(id,"##chance") ? 73 : 200;
         return true;
     };
     api.input = [](const char*,int*,int,int,int){return false;};
+    api.inputText = [](const char*,char*,size_t,int,void*,void*){return false;};
     api.edit = [](const char*,char* b,size_t n,Point,int,void*,void*) {
         if (frame!=1 || disabled) return false;
         strcpy_s(b,n,"호수 & 산 <테스트>\n둘째 줄");
@@ -452,6 +464,13 @@ void checkEditor(ID3D11Device* device) {
     Options opt;
     opt.folder = dir;
     opt.tooltipFile = dir / "Tooltips.xml";
+    opt.iniFile = dir / "SKSE/Plugins/PNGLoadingScreen.ini";
+    opt.rendering = Rendering::random;
+    fs::create_directories(opt.iniFile.parent_path());
+    std::string ini = "\xef\xbb\xbf; 기존 설정\r\n[General]\r\nMinimizeRendering=RANDOM\r\n"
+                      "CustomScreenChance=20\r\nImageDirectory=\".\"\r\nExtra=keep\r\n[Other]\r\nEnabled=OFF\r\n";
+    std::ofstream(opt.iniFile,std::ios::binary) << ini;
+    opt.folder = readOptions(dir).folder;
     fs::create_directories(opt.directory());
     fixture(opt.directory() / "001.png");
     gifFixture(opt.directory() / "100.gif");
@@ -466,7 +485,46 @@ void checkEditor(ID3D11Device* device) {
     static Updates updates;
     mockui::bind(e.ui);
     e.install(opt,device,updates);
-    CHECK(mockui::callback);
+    CHECK(mockui::callback && mockui::iniCallback && mockui::callback!=mockui::iniCallback);
+    mockui::frame = 11;
+    mockui::iniCallback();
+    CHECK(e.ini.loaded && e.ini.dirty && e.ini.draft.customScreenChance==88);
+    CHECK(SettingsFile::read(opt.iniFile)==ini);
+    mockui::frame = 12;
+    mockui::iniCallback();
+    CHECK(!e.ini.dirty && readOptions(dir).customScreenChance==88);
+    CHECK(SettingsFile::read(opt.iniFile.wstring()+L".bak")==ini);
+    CHECK(SettingsFile::read(opt.tooltipFile)==original);
+    int chance = 20;
+    auto mode = opt.rendering;
+    e.ini.apply(mode,chance);
+    CHECK(chance==88 && mode==Rendering::random);
+    e.ini.draft.rendering=Rendering::full;
+    e.ini.save(opt);
+    e.ini.apply(mode,chance);
+    CHECK(mode==Rendering::full);
+    e.ini.draft.rendering=Rendering::minimize;
+    e.ini.draft.enabled=false;
+    e.ini.draft.qhd=false;
+    strcpy_s(e.ini.directory.data(),e.ini.directory.size(),"그림 경로");
+    e.ini.save(opt);
+    e.ini.apply(mode,chance);
+    CHECK(mode==Rendering::full);
+    auto saved = readOptions(dir);
+    CHECK(!saved.enabled && !saved.qhd && saved.rendering==Rendering::minimize &&
+          saved.directory()==dir/L"그림 경로/FHD");
+    auto content = *SettingsFile::read(opt.iniFile);
+    CHECK(content.starts_with("\xef\xbb\xbf; 기존 설정") && content.find("Extra=keep\r\n")!=content.npos &&
+          content.ends_with("[Other]\r\nEnabled=OFF\r\n"));
+    std::ofstream(opt.iniFile,std::ios::app)<<"; edit";
+    e.ini.change();
+    e.ini.save(opt);
+    CHECK(e.ini.dirty && SettingsFile::read(opt.iniFile)==content+"; edit");
+    e.ini.open(opt.iniFile);
+    CHECK(e.ini.loaded && !e.ini.dirty && !e.ini.draft.enabled);
+    CHECK(parseIni(e.ini.updated("images")).folder=="images");
+    CHECK(!IniEditor::valid("\n[Other]") && !IniEditor::valid("  "));
+    std::puts("PASS: INI and XML pages, five settings, live chance/mode, restart guard, backup and conflict detection");
     for (int i=1; i<=6; ++i) {
         mockui::frame = i;
         mockui::callback();
@@ -635,7 +693,7 @@ void checkRenderer(Options opt, const fs::path& realImage = {}, const fs::path& 
     void* originalPresent = slots[8];
     void* originalResize = slots[13];
     auto start = [&](Options options) {
-        return activate(chain.Get(), options, &draws, subscribe, &screens, table, vanilla);
+        return activate(chain.Get(), options, &draws, subscribe, &screens, table, opt.qhd ? se::ae1170 : se::se97);
     };
     auto invalid = opt;
     invalid.enabled = false;
@@ -905,7 +963,77 @@ void checkRenderer(Options opt, const fs::path& realImage = {}, const fs::path& 
 }
 }
 
+
+void checkMenuLocator(const se::Addresses& r) {
+    // Synthetic mapped image. No machine code is executed and no game assets are needed.
+    std::vector<std::byte> map(0x3400000);
+    const uintptr_t base = 0x140000000;
+    auto put = [&](size_t offset,auto value) { std::memcpy(map.data()+offset,&value,sizeof(value)); };
+    IMAGE_DOS_HEADER dos{};
+    dos.e_magic = IMAGE_DOS_SIGNATURE;
+    dos.e_lfanew = 0x100;
+    put(0,dos);
+    IMAGE_NT_HEADERS64 nt{};
+    nt.Signature = IMAGE_NT_SIGNATURE;
+    nt.FileHeader.Machine = IMAGE_FILE_MACHINE_AMD64;
+    nt.FileHeader.NumberOfSections = 3;
+    nt.FileHeader.SizeOfOptionalHeader = sizeof(nt.OptionalHeader);
+    nt.OptionalHeader.Magic = IMAGE_NT_OPTIONAL_HDR64_MAGIC;
+    nt.OptionalHeader.SizeOfImage = UINT(map.size());
+    put(0x100,nt);
+    auto section = [&](int index,const char* name,unsigned rva,unsigned size) {
+        IMAGE_SECTION_HEADER h{};
+        std::memcpy(h.Name,name,std::strlen(name));
+        h.VirtualAddress=rva;
+        h.Misc.VirtualSize=size;
+        put(0x100+sizeof(nt)+index*sizeof(h),h);
+    };
+    section(0,".text",0x1000,0x10ff000);
+    section(1,".rdata",0x1100000,0x1000);
+    section(2,".data",0x1200000,0x2200000);
+    std::memcpy(map.data()+r.menuType+16,".?AVLoadingMenu@@",18);
+    const unsigned col=0x1100100, vt=0x1100300;
+    put(col,1u);
+    put(col+12,r.menuType);
+    put(col+16,col+32);
+    put(col+20,col);
+    put(vt-8,base+col);
+    for (int i=0;i<9;++i) put(vt+8*i,base+0x2000+32*i);
+    se::RuntimeImage image{map,base};
+    CHECK(image.table(r)==vt);
+    CHECK(!image.table(r.game==se::runtime ? se::ae1170 : se::se97));
+    put(col+20,col+4);
+    CHECK(!image.table(r));
+    put(col+20,col);
+    std::memcpy(map.data()+vt+0x100-8,map.data()+vt-8,80);
+    CHECK(!image.table(r));
+}
+
+void inspectGame(const wchar_t* path) {
+    // Map only for inspection: no loader entry point, no game writes.
+    HANDLE file = CreateFileW(path,GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,0,nullptr);
+    CHECK(file!=INVALID_HANDLE_VALUE);
+    HANDLE mapping = CreateFileMappingW(file,nullptr,PAGE_READONLY|SEC_IMAGE_NO_EXECUTE,0,0,nullptr);
+    CHECK(mapping);
+    auto start = static_cast<const std::byte*>(MapViewOfFile(mapping,FILE_MAP_READ,0,0,0));
+    CHECK(start);
+    auto dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(start);
+    auto nt = reinterpret_cast<const IMAGE_NT_HEADERS64*>(start+dos->e_lfanew);
+    se::RuntimeImage image{{start,nt->OptionalHeader.SizeOfImage},nt->OptionalHeader.ImageBase};
+    auto seTable=image.table(se::se97), aeTable=image.table(se::ae1170);
+    CHECK((seTable==0x16B5038 && !aeTable) || (!seTable && aeTable));
+    std::printf("PASS: LoadingMenu table in %s at RVA 0x%X; opposite runtime rejected\n",
+                seTable ? "1.5.97" : "1.6.1170",seTable ? seTable : aeTable);
+    UnmapViewOfFile(start);
+    CloseHandle(mapping);
+    CloseHandle(file);
+}
+
 int wmain(int argc, wchar_t** argv) {
+    if (argc==3 && !wcscmp(argv[1],L"runtime")) {
+        inspectGame(argv[2]);
+        return 0;
+    }
     if (argc == 3 && !wcscmp(argv[1], L"preview")) {
         ComPtr<ID3D11Device> device;
         CHECK(SUCCEEDED(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_WARP,nullptr,0,nullptr,0,
@@ -945,6 +1073,8 @@ int wmain(int argc, wchar_t** argv) {
     }
     CHECK(argc == 2);
     checkExports();
+    checkMenuLocator(se::se97);
+    checkMenuLocator(se::ae1170);
     if (!wcscmp(argv[1], L"random")) {
         auto opt = checkImages(true);
         auto data = fs::absolute(L"build/test-data");

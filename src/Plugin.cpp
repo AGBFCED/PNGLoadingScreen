@@ -1,6 +1,7 @@
 #include "Background.h"
 #include "Playback.h"
 #include "Skyrim.h"
+#include "Runtime.h"
 #include "Tooltips.h"
 #include "LoadingText.h"
 #include "Editor.h"
@@ -18,6 +19,7 @@ namespace {
 using se::u32;
 using Display = void(*)(void*);
 std::atomic<Display> displayOriginal{};
+const se::Addresses* runtimeInfo = nullptr;
 
 fs::path logPath;
 void log(const char* format, ...) noexcept {
@@ -41,7 +43,7 @@ void startLog() {
     logPath = dir / LR"(My Games\Skyrim Special Edition\SKSE\PNGLoadingScreen.log)";
     FILE* out = nullptr;
     if (!_wfopen_s(&out, logPath.c_str(), L"wb") && out) std::fclose(out);
-    log("PNGLoadingScreen 0.8.0 / SE 1.5.97");
+    log("PNGLoadingScreen 0.9.0 / Steam %s", runtimeInfo->version);
 }
 
 // Install only if the slot is unchanged. Chain earlier menu hooks.
@@ -156,14 +158,14 @@ struct Player final : se::Sink {
         return true;
     }
 
-    bool initialize(IDXGISwapChain* swap, const Options& options) {
+    bool initialize(IDXGISwapChain* swap, const Options& options, const se::Addresses& game) {
         rendering = options.rendering;
         log("Native tooltips only. Legacy TooltipRenderer ignored.");
         invokeValue = reinterpret_cast<se::InvokeValue>(
-            reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr)) + se::invokeMember);
+            reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr)) + game.invokeMember);
         customScreenChance = options.customScreenChance;
         releaseValue = reinterpret_cast<se::ReleaseValue>(
-            reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr)) + se::releaseManaged);
+            reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr)) + game.releaseManaged);
         if (tips.load(options.tooltipFile))
             log("Tooltips.xml: %u tip slots, %u ignored, %u invalid image layouts.",
                 tips.configured, tips.ignored, tips.invalidLayouts);
@@ -202,6 +204,7 @@ struct Player final : se::Sink {
     // image, advance a GIF, alter the current render target or draw a tooltip.
     bool useCustomScreen(uint64_t id) {
         if (lastChoice == id) return customScreen;
+        editor.ini.apply(rendering,customScreenChance);
         lastChoice = id;
         selectedTip = nullptr;
         lastResult = Result::idle;
@@ -312,10 +315,10 @@ void onDisplay(void* menu) {
 }
 
 bool activate(IDXGISwapChain* chain, const Options& options, void* dispatcher,
-              se::Register subscribe, se::Screens* screens, void** menuTable, Display vanilla) {
+              se::Register subscribe, se::Screens* screens, void** menuTable, const se::Addresses& game) {
     if (!options.enabled || !chain || !dispatcher || !subscribe || active.load()) return false;
     auto player = std::make_unique<Player>();
-    if (!player->initialize(chain, options)) return false;
+    if (!player->initialize(chain, options, game)) return false;
     auto original = reinterpret_cast<Display>(menuTable[6]);
     if (!install(menuTable + 6, original, onDisplay, displayOriginal)) return false;
     auto instance = player.release();
@@ -323,10 +326,9 @@ bool activate(IDXGISwapChain* chain, const Options& options, void* dispatcher,
     subscribe(dispatcher, instance);
     if (instance->editor.connected) {
         instance->editor.install(options,instance->background.device.Get(),instance->edits);
-        log("SKSE Menu Framework editor registered.");
+        log("SKSE Menu Framework: INI and XML editors registered.");
     } else log("SKSE Menu Framework absent or incompatible. Editor disabled.");
-    log("LoadingMenu hook: %s. Native UI enabled. No Present or ResizeBuffers hook.",
-        original == vanilla ? "native" : "chained");
+    log("LoadingMenu hook installed. Native UI enabled. No Present or ResizeBuffers hook.");
     if (instance->files.empty()) log("No usable images. Waiting for a rescan. Original models retained.");
     else if (options.rendering == Rendering::minimize)
         log("Minimize ON. Loading NIFs removed: %u", se::suppressModels(screens));
@@ -349,32 +351,44 @@ void message(se::Message* msg) noexcept {
         }
         return;
     }
-    if (msg->type != se::dataLoaded) return;
+    if (msg->type != se::dataLoaded || !runtimeInfo) return;
     try {
         startLog();
         wchar_t exe[32768]{};
         const DWORD len = GetModuleFileNameW(nullptr, exe, 32768);
         if (!len || len >= 32768) return;
         auto options = readOptions(fs::path(exe).parent_path() / L"Data");
-        if (!options.enabled) { log("Disabled."); return; }
         log("Folder: %s", options.directory().u8string().c_str());
         log("Detected: SSEDisplayTweaks=%d SkyrimUpscaler=%d LoadingMenuOverhaul=%d",
             GetModuleHandleW(L"SSEDisplayTweaks.dll") != nullptr,
             GetModuleHandleW(L"SkyrimUpscaler.dll") != nullptr,
             GetModuleHandleW(L"LoadingMenuOverhaul.dll") != nullptr);
         const auto base = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
-        auto table = reinterpret_cast<void**>(base + se::loadingMenuTable);
-        if (table[-1] != reinterpret_cast<void*>(base + se::loadingMenuRTTI)) {
+        const auto& game = *runtimeInfo;
+        auto table = se::loadingMenuTable(base,game);
+        if (!table) {
             log("Unexpected LoadingMenu vtable. Inactive.");
             return;
         }
-        auto manager = *reinterpret_cast<std::byte**>(base + se::menuManager);
-        auto data = *reinterpret_cast<std::byte**>(base + se::dataHandler);
-        auto swap = *reinterpret_cast<IDXGISwapChain**>(base + se::renderer + 0x70);
+        auto swap = *reinterpret_cast<IDXGISwapChain**>(base + game.renderer + 0x70);
+        if (!options.enabled) {
+            // Leave the render hook, event dispatcher and model records untouched.
+            // Framework callbacks and preview workers have process lifetime.
+            static auto* disabledEditor = new Editor();
+            static auto* unused = new Updates();
+            ComPtr<ID3D11Device> device;
+            if (!Editor::instance && disabledEditor->connect(GetModuleHandleW(L"SKSEMenuFramework.dll"))) {
+                if (swap) swap->GetDevice(IID_PPV_ARGS(&device));
+                disabledEditor->install(options, device.Get(), *unused);
+            }
+            log("Disabled. No loading hook installed.");
+            return;
+        }
+        auto manager = *reinterpret_cast<std::byte**>(base + game.menuManager);
+        auto data = *reinterpret_cast<std::byte**>(base + game.dataHandler);
         auto screens = data ? reinterpret_cast<se::Screens*>(data + 0x10 + 81 * sizeof(se::Screens)) : nullptr;
         bool ok = activate(swap, options, manager ? manager + 8 : nullptr,
-                           reinterpret_cast<se::Register>(base + se::addSink), screens, table,
-                           reinterpret_cast<Display>(base + se::postDisplay));
+                           reinterpret_cast<se::Register>(base + game.addSink), screens, table, game);
         log(ok ? "Active." : "Inactive. Check folder, PNG format and renderer.");
     } catch (const std::exception& ex) { log("Initialization error: %s", ex.what()); }
       catch (...) { log("Initialization error."); }
@@ -382,14 +396,20 @@ void message(se::Message* msg) noexcept {
 }
 }
 
+// AE checks this data export before calling Load. SE still uses Query.
+extern "C" __declspec(dllexport) constinit const se::VersionData SKSEPlugin_Version{
+    1, se::pluginVersion, "PNGLoadingScreen", "", "", 0, 0, {se::runtime, se::aeRuntime}, 0
+};
+
 extern "C" __declspec(dllexport) bool SKSEPlugin_Query(const se::Interface* skse, se::PluginInfo* info) {
     if (!skse || !info) return false;
-    *info = {1, "PNGLoadingScreen", 0x00000800};
-    return !skse->isEditor && skse->game == se::runtime;
+    *info = {1, "PNGLoadingScreen", se::pluginVersion};
+    return !skse->isEditor && se::addresses(skse->game);
 }
 
 extern "C" __declspec(dllexport) bool SKSEPlugin_Load(const se::Interface* skse) {
-    if (!skse || skse->isEditor || skse->game != se::runtime || !skse->query || !skse->handle) return false;
+    if (!skse || skse->isEditor || !se::addresses(skse->game) || !skse->query || !skse->handle) return false;
+    png::runtimeInfo = se::addresses(skse->game);
     auto bus = static_cast<se::Messaging*>(skse->query(se::messagingID));
     return bus && bus->version >= 1 && bus->listen &&
            bus->listen(skse->handle(), "SKSE", png::message);

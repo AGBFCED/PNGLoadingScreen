@@ -2,10 +2,20 @@
 #include <cstddef>
 #include <cstdint>
 
-// Only the fields used by this plugin. SKSE64 2.0.20 and Skyrim SE 1.5.97 (x64).
+// Only the fields used by this plugin. Steam x64, SKSE64 2.0.20 and 2.2.6.
 namespace se {
 using u32 = std::uint32_t;
 constexpr u32 runtime = 0x01050610;
+constexpr u32 aeRuntime = 0x01064920;
+constexpr u32 pluginVersion = 0x00000900;
+
+// SKSEPluginVersionData v1, explicit runtime list, no version-independent flags.
+struct VersionData {
+    u32 dataVersion, pluginVersion;
+    char name[256], author[256], support[252];
+    u32 independenceEx, independence, compatible[16], required;
+};
+static_assert(sizeof(VersionData) == 848 && offsetof(VersionData, compatible) == 780);
 constexpr u32 messagingID = 5;
 constexpr u32 preLoadGame = 2;
 constexpr u32 postLoadGame = 3;
@@ -59,13 +69,18 @@ inline u32 suppressModels(Screens* screens) noexcept {
     return changed;
 }
 
-constexpr uintptr_t menuManager = 0x01EBEB20;
-constexpr uintptr_t addSink = 0x0056B600;
-constexpr uintptr_t dataHandler = 0x01EBE428;
-constexpr uintptr_t renderer = 0x03028490;
-constexpr uintptr_t loadingMenuTable = 0x016B5038;
-constexpr uintptr_t loadingMenuRTTI = 0x019191D8;
-constexpr uintptr_t postDisplay = 0x0051E7F0;
-constexpr uintptr_t releaseManaged = 0x00ECB0E0;
-constexpr uintptr_t invokeMember = 0x00ECA860; // GFxValue::ObjectInterface::Invoke
+struct Addresses {
+    u32 game;
+    const char* version;
+    u32 menuManager, addSink, dataHandler, renderer, menuType, releaseManaged, invokeMember;
+};
+// Relative addresses for each exact Steam runtime. SKSE GameMenus.h,
+// GameEvents.h, GameData.cpp, NiRenderer.cpp, GameRTTI.inl and ScaleformValue.h.
+inline constexpr Addresses se97{runtime, "1.5.97", 0x01EBEB20, 0x0056B600, 0x01EBE428,
+    0x03028490, 0x01E7F4B8, 0x00ECB0E0, 0x00ECA860};
+inline constexpr Addresses ae1170{aeRuntime, "1.6.1170", 0x020F6A00, 0x005DC8C0, 0x020F6320,
+    0x032887C0, 0x020A8CC8, 0x00FAC750, 0x00FAC020};
+constexpr const Addresses* addresses(u32 game) {
+    return game == runtime ? &se97 : game == aeRuntime ? &ae1170 : nullptr;
+}
 }

@@ -1,5 +1,6 @@
 #pragma once
 #include "EditorFile.h"
+#include "IniEditor.h"
 #include "Playback.h"
 #include <algorithm>
 #include <cmath>
@@ -16,6 +17,7 @@ struct MenuAPI {
     bool (*checkbox)(const char*,bool*){};
     bool (*slider)(const char*,int*,int,int,const char*,int){};
     bool (*input)(const char*,int*,int,int,int){};
+    bool (*inputText)(const char*,char*,size_t,int,void*,void*){};
     bool (*edit)(const char*,char*,size_t,Point,int,void*,void*){};
     void (*text)(const char*,const char*){};
     void (*same)(float,float){};
@@ -50,6 +52,7 @@ struct MenuAPI {
         IMPORT(checkbox,"igCheckbox");
         IMPORT(slider,"igSliderInt");
         IMPORT(input,"igInputInt");
+        IMPORT(inputText,"igInputText");
         IMPORT(edit,"igInputTextMultiline");
         IMPORT(text,"igTextUnformatted");
         IMPORT(same,"igSameLine");
@@ -125,6 +128,7 @@ struct Editor {
     MenuAPI ui;
     Options options;
     EditorFile xml;
+    IniEditor ini;
     Preview preview;
     Target screen{};
     Updates* updates{};
@@ -152,6 +156,11 @@ struct Editor {
         if (!instance) return;
         try { instance->page(); }
         catch (...) { instance->status = "편집기를 열 수 없습니다. 파일과 설정을 확인하세요."; }
+    }
+    static void __stdcall renderIni() noexcept {
+        if (!instance) return;
+        try { instance->ini.page(instance->ui,instance->options); }
+        catch (...) { instance->ini.status = "INI 편집 오류. 다시 읽기를 눌러 주세요."; }
     }
     void publish() {
         auto library = std::make_shared<Library>();
@@ -214,7 +223,7 @@ struct Editor {
         case EditorFile::Save::ok:
             publish();
             dirty = false;
-            status = "저장 완료. 다음 커스텀 로딩부터 적용됩니다.";
+            status = options.enabled ? "저장 완료. 다음 커스텀 로딩부터 적용됩니다." : "XML 저장 완료. 모드가 비활성화되어 있습니다.";
             break;
         case EditorFile::Save::conflict: status = "XML이 외부에서 변경됐습니다. 변경 취소 후 다시 읽으세요."; break;
         case EditorFile::Save::invalid: status = "XML 검증 실패. 문구와 파일 크기를 확인하세요."; break;
@@ -348,6 +357,7 @@ struct Editor {
         std::snprintf(title,sizeof(title),"%s   %u x %u     |     %zu%s",options.qhd ? "QHD" : "FHD",
                       screen.width,screen.height,files.size(),"개 파일");
         ui.label(title);
+        if (!options.enabled) ui.label("모드가 꺼져 있습니다. INI 설정에서 활성화하고 게임을 다시 시작하세요.");
         ui.disable(dirty);
         if (!files.empty()) {
             int choice = index, count = int(files.size());
@@ -408,7 +418,8 @@ struct Editor {
             auto event = reinterpret_cast<RegisterEvent>(GetProcAddress(framework,"RegisterEventPriority"));
             if (event) event(onEvent,0.f);
         }
-        ui.add("PNG Loading Screen/이미지 편집",render);
+        ui.add("PNG Loading Screen/INI 설정",renderIni);
+        ui.add("PNG Loading Screen/XML 이미지 편집",render);
     }
 };
 }

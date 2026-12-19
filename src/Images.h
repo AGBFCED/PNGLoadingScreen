@@ -20,9 +20,11 @@ struct Options {
     bool qhd = true;
     fs::path folder = LR"(SKSE\Plugins\PNGLoadingScreen\Images)";
     fs::path tooltipFile;
+    fs::path iniFile;
     fs::path directory() const { return folder / (qhd ? L"QHD" : L"FHD"); }
 };
 Options readOptions(const fs::path& data);
+Options parseIni(const std::string& text);
 std::vector<fs::path> findImages(const fs::path& folder);
 
 struct Target {
