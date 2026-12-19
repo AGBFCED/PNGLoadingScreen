@@ -17,7 +17,6 @@ struct Options {
     bool enabled = true;
     Rendering rendering = Rendering::minimize;
     int customScreenChance = 50;
-    bool tooltipOverlay = true;
     bool qhd = true;
     fs::path folder = LR"(SKSE\Plugins\PNGLoadingScreen\Images)";
     fs::path tooltipFile;
@@ -32,6 +31,18 @@ struct Target {
     bool operator==(const Target&) const = default;
     bool supported() const;
 };
+struct Placement {
+    UINT x, y, width, height;
+    bool operator==(const Placement&) const = default;
+};
+struct GifLayout {
+    bool fit = true;
+    // Row-major order from top-left (0) through bottom-right (8).
+    unsigned position = 4;
+    UINT left = 0, top = 0, right = 0, bottom = 0;
+    Placement place(Target output, UINT width, UINT height) const;
+    bool operator==(const GifLayout&) const = default;
+};
 struct Image {
     fs::path file;
     Target target{};
@@ -39,14 +50,14 @@ struct Image {
     UINT delayMs = 0;
     ComPtr<ID3D11Texture2D> upload(ID3D11Device* device) const;
 };
-Image decode(const fs::path& file, Target target, bool nativeGif = false);
+Image decode(const fs::path& file, Target target, bool nativeGif = false, GifLayout layout = {});
 
 // Decoder and all its COM objects stay on the same thread.
 class GifReader {
     struct Impl;
     std::unique_ptr<Impl> impl;
 public:
-    GifReader(const fs::path& file, Target target, bool nativeGif);
+    GifReader(const fs::path& file, Target target, bool nativeGif, GifLayout layout = {});
     ~GifReader();
     Image next();
 };

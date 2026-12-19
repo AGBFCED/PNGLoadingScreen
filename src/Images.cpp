@@ -48,11 +48,7 @@ Options readOptions(const fs::path& data) {
         auto key = trim(line.substr(0, i));
         auto value = trim(line.substr(i + 1));
         if (!_stricmp(key.c_str(), "Enabled")) out.enabled = toggle(value);
-        if (!_stricmp(key.c_str(), "TooltipRenderer")) {
-            if (!_stricmp(value.c_str(), "native")) out.tooltipOverlay = false;
-            else if (!_stricmp(value.c_str(), "overlay")) out.tooltipOverlay = true;
-            else throw std::runtime_error("TooltipRenderer must be OVERLAY or NATIVE");
-        }
+        // v0.6 TooltipRenderer is obsolete. All configurations use the active menu.
         if (!_stricmp(key.c_str(), "MinimizeRendering")) {
             if (!_stricmp(value.c_str(), "random")) out.rendering = Rendering::random;
             else out.rendering = toggle(value) ? Rendering::minimize : Rendering::full;
@@ -115,16 +111,29 @@ bool Target::supported() const {
     }
 }
 
-static Image resize(IWICImagingFactory* wic, IWICBitmapSource* frame, const fs::path& file, Target target) {
+Placement GifLayout::place(Target out, UINT w, UINT h) const {
+    if (!out.width || !out.height || !w || !h) return {};
+    const bool inset = !fit && uint64_t(left) + right < out.width && uint64_t(top) + bottom < out.height;
+    const UINT aw = inset ? out.width - left - right : out.width;
+    const UINT ah = inset ? out.height - top - bottom : out.height;
+    double scale = std::min(double(aw) / w, double(ah) / h);
+    if (!fit) scale = std::min(1.0, scale);
+    const UINT dw = std::max(1u, UINT(w * scale + .5));
+    const UINT dh = std::max(1u, UINT(h * scale + .5));
+    const unsigned anchor = fit || position > 8 ? 4 : position;
+    return {(inset ? left : 0) + (aw - dw) * (anchor % 3) / 2,
+            (inset ? top : 0) + (ah - dh) * (anchor / 3) / 2, dw, dh};
+}
+
+static Image resize(IWICImagingFactory* wic, IWICBitmapSource* frame, const fs::path& file, Target target,
+                    GifLayout layout = {}) {
     UINT w = 0, h = 0;
     if (FAILED(frame->GetSize(&w, &h)) || !w || !h || w > 16384 || h > 16384 ||
         uint64_t(w) * h > 33554432) return {};
     ComPtr<IWICFormatConverter> converter;
     ComPtr<IWICBitmapScaler> scaler;
     const auto [width, height, format] = target;
-    const double scale = std::min(double(width) / w, double(height) / h);
-    const UINT dw = std::max(1u, UINT(w * scale + 0.5));
-    const UINT dh = std::max(1u, UINT(h * scale + 0.5));
+    const auto [x, y, dw, dh] = layout.place(target, w, h);
     if (FAILED(wic->CreateFormatConverter(&converter)) ||
         FAILED(converter->Initialize(frame, GUID_WICPixelFormat32bppPBGRA,
                 WICBitmapDitherTypeNone, nullptr, 0, WICBitmapPaletteTypeCustom)) ||
@@ -132,9 +141,15 @@ static Image resize(IWICImagingFactory* wic, IWICBitmapSource* frame, const fs::
         FAILED(scaler->Initialize(converter.Get(), dw, dh, WICBitmapInterpolationModeFant))) return {};
     Image image{file, target, {}};
     image.pixels.resize(size_t(width) * height);
-    const UINT offset = ((height - dh) / 2) * width + (width - dw) / 2;
-    if (FAILED(scaler->CopyPixels(nullptr, width * 4, (UINT(image.pixels.size()) - offset) * 4,
-                                  reinterpret_cast<BYTE*>(image.pixels.data() + offset)))) return {};
+    const UINT offset = y * width + x;
+    // A right-aligned subrectangle may not have a whole stride after its last row.
+    if (x && y + dh == height) {
+        std::vector<uint32_t> rows(size_t(dw) * dh);
+        if (FAILED(scaler->CopyPixels(nullptr, dw * 4, dw * dh * 4, reinterpret_cast<BYTE*>(rows.data())))) return {};
+        for (UINT row = 0; row < dh; ++row)
+            std::copy_n(rows.data() + row * dw, dw, image.pixels.data() + offset + row * width);
+    } else if (FAILED(scaler->CopyPixels(nullptr, width * 4, (UINT(image.pixels.size()) - offset) * 4,
+                                         reinterpret_cast<BYTE*>(image.pixels.data() + offset)))) return {};
     for (auto& pixel : image.pixels) {
         const UINT r = (pixel >> 16) & 255, g = (pixel >> 8) & 255, b = pixel & 255;
         if (format == DXGI_FORMAT_R10G10B10A2_UNORM) {
@@ -147,9 +162,9 @@ static Image resize(IWICImagingFactory* wic, IWICBitmapSource* frame, const fs::
     return image;
 }
 
-Image decode(const fs::path& file, Target target, bool nativeGif) {
+Image decode(const fs::path& file, Target target, bool nativeGif, GifLayout layout) {
     if (!_wcsicmp(file.extension().c_str(), L".gif"))
-        return GifReader(file, target, nativeGif).next();
+        return GifReader(file, target, nativeGif, layout).next();
     if (!target.supported() || _wcsicmp(file.extension().c_str(), L".png")) return {};
     Apartment com;
     if (FAILED(com.hr) && com.hr != RPC_E_CHANGED_MODE) return {};
@@ -185,6 +200,7 @@ struct GifReader::Impl {
     UINT index = 0, count = 0, width = 0, height = 0;
     std::vector<uint32_t> canvas, part, backup;
     bool native = false;
+    GifLayout layout;
 
     bool init(const fs::path& path, Target output, bool nativeGif) {
         if (!output.supported() || (FAILED(com.hr) && com.hr != RPC_E_CHANGED_MODE)) return false;
@@ -241,7 +257,7 @@ struct GifReader::Impl {
             ComPtr<IWICBitmap> bitmap;
             if (FAILED(wic->CreateBitmapFromMemory(width, height, GUID_WICPixelFormat32bppRGBA,
                     width * 4, width * height * 4, reinterpret_cast<BYTE*>(canvas.data()), &bitmap))) return {};
-            result = resize(wic.Get(), bitmap.Get(), file, target);
+            result = resize(wic.Get(), bitmap.Get(), file, target, layout);
         }
         // Delays are in hundredths of a second. Keep zero-delay GIFs from busy-looping.
         if (count > 1) result.delayMs = ticks ? std::max(20u, ticks * 10u) : 100u;
@@ -254,7 +270,8 @@ struct GifReader::Impl {
     }
 };
 
-GifReader::GifReader(const fs::path& file, Target target, bool nativeGif) : impl(std::make_unique<Impl>()) {
+GifReader::GifReader(const fs::path& file, Target target, bool nativeGif, GifLayout layout) : impl(std::make_unique<Impl>()) {
+    impl->layout = layout;
     if (!impl->init(file, target, nativeGif)) impl.reset();
 }
 GifReader::~GifReader() = default;

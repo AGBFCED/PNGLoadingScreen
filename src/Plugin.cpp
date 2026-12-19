@@ -3,7 +3,6 @@
 #include "Skyrim.h"
 #include "Tooltips.h"
 #include "LoadingText.h"
-#include "TooltipOverlay.h"
 #include <ShlObj.h>
 #include <algorithm>
 #include <atomic>
@@ -41,7 +40,7 @@ void startLog() {
     logPath = dir / LR"(My Games\Skyrim Special Edition\SKSE\PNGLoadingScreen.log)";
     FILE* out = nullptr;
     if (!_wfopen_s(&out, logPath.c_str(), L"wb") && out) std::fclose(out);
-    log("PNGLoadingScreen 0.6.0 / SE 1.5.97");
+    log("PNGLoadingScreen 0.7.0 / SE 1.5.97");
 }
 
 // Install only if the slot is unchanged. Chain earlier menu hooks.
@@ -71,18 +70,16 @@ struct Player final : se::Sink {
     uint64_t lastChoice = 0;
     bool customScreen = false;
     Tooltips tips;
-    TooltipOverlay overlay;
-    bool useOverlay = true;
-    bool overlayFailed = false;
-    std::atomic<uint64_t> submissions{0};
-    struct Caption {
-        ComPtr<ID3D11CommandList> commands;
-        uint64_t id{};
-        bool masked{};
-    };
-    const char* selectedTip = nullptr;
-    bool tipReported = false;
+    GifLayout layout;
+    se::LoadingText text;
+    se::InvokeValue invokeValue{};
     se::ReleaseValue releaseValue{};
+    const char* selectedTip = nullptr;
+    using Result = se::LoadingText::Result;
+    Result lastResult = Result::idle;
+    using Fader = se::LoadingText::Fader;
+    Fader lastFader = Fader::unknown;
+    std::atomic<uint64_t> verified{0}, writes{0};
     // Skyrim may call LoadingMenu::PostDisplay well before the character loads.
     std::atomic<bool> open{false}, inSession{false};
     std::atomic<uint64_t> sequence{1}, frames{0};
@@ -111,8 +108,8 @@ struct Player final : se::Sink {
             if (event->opening) log("Loading Menu open");
             else {
                 animation.stop();
-                log("Loading Menu closed. Background draws: %llu. Tooltip overlay submissions: %llu",
-                    frames.exchange(0), submissions.exchange(0));
+                log("Loading Menu closed. Background draws: %llu. Native tip writes: %llu, matching reads: %llu",
+                    frames.exchange(0), writes.exchange(0), verified.exchange(0));
                 ++sequence;
             }
         }
@@ -123,7 +120,7 @@ struct Player final : se::Sink {
         std::shuffle(files.begin(), files.end(), random);
         for (auto it = files.begin(); it != files.end();) {
             if (*it == skip) { ++it; continue; }
-            auto image = decode(*it, size, background.canScale);
+            auto image = decode(*it, size, background.canScale, tips.layoutFor(*it));
             if (!image.pixels.empty()) return image;
             log("Skipped unreadable or invalid image: %s", it->filename().u8string().c_str());
             it = files.erase(it);
@@ -151,19 +148,22 @@ struct Player final : se::Sink {
     bool use(Image&& image) {
         if (!background.upload(image)) return false;
         current = image.file;
+        layout = tips.layoutFor(current);
         gifStart = image.delayMs ? std::move(image) : Image{};
         return true;
     }
 
     bool initialize(IDXGISwapChain* swap, const Options& options) {
         rendering = options.rendering;
-        useOverlay = options.tooltipOverlay;
-        log("TooltipRenderer=%s", useOverlay ? "OVERLAY" : "NATIVE");
+        log("Native tooltips only. Legacy TooltipRenderer ignored.");
+        invokeValue = reinterpret_cast<se::InvokeValue>(
+            reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr)) + se::invokeMember);
         customScreenChance = options.customScreenChance;
         releaseValue = reinterpret_cast<se::ReleaseValue>(
             reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr)) + se::releaseManaged);
         if (tips.load(options.tooltipFile))
-            log("Tooltips.xml: %u configured, %u ignored.", tips.configured, tips.ignored);
+            log("Tooltips.xml: %u tip slots, %u ignored, %u invalid GIF layouts.",
+                tips.configured, tips.ignored, tips.invalidLayouts);
         else log("Tooltips.xml missing or invalid. Keeping game text.");
         files = findImages(options.directory());
         if (files.empty()) { log("No PNG/GIF in slots 001..100. Original loading menu retained."); return false; }
@@ -185,8 +185,8 @@ struct Player final : se::Sink {
         if (lastChoice == id) return customScreen;
         lastChoice = id;
         selectedTip = nullptr;
-        tipReported = false;
-        overlayFailed = false;
+        lastResult = Result::idle;
+        lastFader = Fader::unknown;
         customScreen = true;
         if (rendering == Rendering::random) {
             const int roll = std::uniform_int_distribution<int>(1, 100)(screenRandom);
@@ -197,11 +197,36 @@ struct Player final : se::Sink {
         return customScreen;
     }
 
-    void display(void* menu, se::LoadingText& text, Caption& caption) noexcept {
+    void syncTip(void* menu, uint64_t id, const char* tip) {
+        const auto result = text.sync(menu, releaseValue, invokeValue, id, tip);
+        if (result == Result::method || result == Result::field) ++writes;
+        if (result == Result::retained || result == Result::method || result == Result::field) {
+            ++verified;
+            const auto fader = text.inspect(menu, releaseValue);
+            if (lastFader != fader) {
+                lastFader = fader;
+                log("Native hint fader: %s", fader == Fader::hidden ? "hidden" :
+                    fader == Fader::transparent ? "zero alpha" : fader == Fader::active ? "positive alpha" : "unknown");
+            }
+        }
+        if (result == lastResult) return;
+        lastResult = result;
+        switch (result) {
+        case Result::waiting: log("Native hint field not ready. Retrying."); break;
+        case Result::method: log("SetLoadingText: matching readback."); break;
+        case Result::field: log("Direct native field: matching readback."); break;
+        case Result::retained: log("Native text retained. Visibility controlled by menu."); break;
+        case Result::restored: log("Restored native hint on reused menu."); break;
+        case Result::failed: log("Native text readback mismatch. Retrying."); break;
+        default: break;
+        }
+    }
+
+    void display(void* menu) noexcept {
         if (!inSession.load() || !open.load()) return;
         try {
             const auto id = sequence.load();
-            if (!useCustomScreen(id)) return;
+            if (!useCustomScreen(id)) { syncTip(menu, id, nullptr); return; }
             const bool first = id != lastDraw;
             if (first) {
                 bool changed = false;
@@ -212,7 +237,7 @@ struct Player final : se::Sink {
                 }
                 if (gifStart.delayMs) {
                     if (lastDraw && !changed) background.update(gifStart);
-                    if (!animation.start(gifStart, background.source, background.canScale, GetTickCount64()))
+                    if (!animation.start(gifStart, background.source, background.canScale, GetTickCount64(), layout))
                         log("GIF worker unavailable. Using first frame.");
                 }
                 Tooltips::Roll roll;
@@ -231,31 +256,16 @@ struct Player final : se::Sink {
                 animation.stop();
                 return;
             }
-            // Keep this frame's UI target only until the caption is submitted.
             auto surface = background.destination();
-            const bool painted = background.paint(surface);
+            const bool painted = background.paint(surface, layout);
             if (painted) ++frames;
-            if (painted && selectedTip) {
-                if (useOverlay && !overlayFailed) {
-                    caption.commands = overlay.record(background, surface, selectedTip);
-                    if (caption.commands) {
-                        caption.id = id;
-                        caption.masked = text.show(menu, " ");
-                    } else {
-                        overlayFailed = true;
-                        tipReported = false;
-                        log("Tooltip overlay unavailable. Using native field for this load.");
-                    }
-                }
-                if (!caption.commands) {
-                    const bool applied = text.show(menu, selectedTip);
-                    if (!tipReported && applied) {
-                        log("Native tooltip field write accepted. Visibility unknown.");
-                        tipReported = true;
-                    } else if (!applied && first) log("Loading text field not ready. Retrying.");
-                }
-            }
+            syncTip(menu, id, painted ? selectedTip : nullptr);
             if (first || previous != surface.size) {
+                if (background.canScale && !_wcsicmp(current.extension().c_str(), L".gif")) {
+                    const auto p = layout.place(surface.size, background.content.width, background.content.height);
+                    log("GIF fit=%s, rectangle x=%u y=%u %ux%u", layout.fit ? "ON" : "OFF",
+                        p.x, p.y, p.width, p.height);
+                }
                 previous = surface.size;
                 log("%s %s before UI. Target %ux%u format %u (%s), menu event %s",
                     painted ? "Drew" : "Failed to draw", current.filename().u8string().c_str(),
@@ -265,30 +275,13 @@ struct Player final : se::Sink {
             if (first) prefetch();
         } catch (...) { log("Background unavailable. Drawing original loading UI."); }
     }
-
-    void finish(const Caption& caption) noexcept {
-        if (!caption.commands || !open.load() || !inSession.load() || sequence.load() != caption.id) return;
-        background.context->ExecuteCommandList(caption.commands.Get(), TRUE);
-        ++submissions;
-        if (!tipReported) {
-            log("Tooltip overlay submitted after UI at %ux%u. Native field: %s.",
-                previous.width, previous.height, caption.masked ? "masked" : "unavailable");
-            tipReported = true;
-        }
-    }
 };
 
 // SKSE keeps the DLL, event sink and hook for the entire game process.
 std::atomic<Player*> active{};
 void onDisplay(void* menu) {
-    auto player = active.load();
-    Player::Caption caption;
-    {
-        se::LoadingText text(player ? player->releaseValue : nullptr);
-        if (player) player->display(menu, text, caption);
-        displayOriginal.load()(menu);
-    }
-    if (player) player->finish(caption);
+    if (auto player = active.load()) player->display(menu);
+    displayOriginal.load()(menu);
 }
 
 bool activate(IDXGISwapChain* chain, const Options& options, void* dispatcher,
@@ -359,7 +352,7 @@ void message(se::Message* msg) noexcept {
 
 extern "C" __declspec(dllexport) bool SKSEPlugin_Query(const se::Interface* skse, se::PluginInfo* info) {
     if (!skse || !info) return false;
-    *info = {1, "PNGLoadingScreen", 0x00000600};
+    *info = {1, "PNGLoadingScreen", 0x00000700};
     return !skse->isEditor && skse->game == se::runtime;
 }
 

@@ -113,44 +113,36 @@ struct Background {
         return s;
     }
 
-    bool paint(const Surface& s) {
+    bool paint(const Surface& s, GifLayout layout = {}) {
         if (!s.buffer || !texture) return false;
-        if (s.size == content) {
+        // In direct-copy mode the WIC decoder has already positioned the frame.
+        if (!canScale) layout = {};
+        const auto [x, y, w, h] = layout.place(s.size, content.width, content.height);
+        const bool full = w == s.size.width && h == s.size.height;
+        if (full && s.size == content) {
             context->CopyResource(s.buffer.Get(), texture.Get());
             return true;
         }
-        if (!s.view || !canScale) return false;
-        // Record scaling separately, restoring the entire immediate pipeline
-        // before Skyrim submits the level meter, loading text and other UI.
-        float w = float(s.size.width), h = float(s.size.height);
-        float scale = std::min(w / content.width, h / content.height);
-        float dw = scale * content.width, dh = scale * content.height;
-        if (w - dw < 1.5f && h - dh < 1.5f) { dw = w; dh = h; }
-        else {
+        if (!canScale || !w || !h) return false;
+        auto view = s.view;
+        if (!view && FAILED(device->CreateRenderTargetView(s.buffer.Get(), nullptr, &view))) return false;
+        if (!full) {
             const float black[4] = {0, 0, 0, 1};
-            deferred->ClearRenderTargetView(s.view.Get(), black);
+            deferred->ClearRenderTargetView(view.Get(), black);
         }
-        D3D11_VIEWPORT vp{(w - dw) / 2, (h - dh) / 2, dw, dh, 0, 1};
-        auto commands = quad(s.view.Get(), resource.Get(), vp, nullptr);
-        if (!commands) return false;
-        context->ExecuteCommandList(commands.Get(), TRUE);
-        return true;
-    }
-
-    ComPtr<ID3D11CommandList> quad(ID3D11RenderTargetView* target, ID3D11ShaderResourceView* image,
-                                  const D3D11_VIEWPORT& vp, ID3D11BlendState* blend) {
+        D3D11_VIEWPORT vp{float(x), float(y), float(w), float(h), 0, 1};
         deferred->RSSetViewports(1, &vp);
-        deferred->OMSetRenderTargets(1, &target, nullptr);
-        deferred->OMSetBlendState(blend, nullptr, 0xffffffff);
+        deferred->OMSetRenderTargets(1, view.GetAddressOf(), nullptr);
         deferred->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         deferred->VSSetShader(vertex.Get(), nullptr, 0);
         deferred->PSSetShader(pixel.Get(), nullptr, 0);
         deferred->PSSetSamplers(0, 1, sampler.GetAddressOf());
-        deferred->PSSetShaderResources(0, 1, &image);
+        deferred->PSSetShaderResources(0, 1, resource.GetAddressOf());
         deferred->Draw(3, 0);
         ComPtr<ID3D11CommandList> commands;
-        if (FAILED(deferred->FinishCommandList(FALSE, &commands))) return {};
-        return commands;
+        if (FAILED(deferred->FinishCommandList(FALSE, &commands))) return false;
+        context->ExecuteCommandList(commands.Get(), TRUE);
+        return true;
     }
 };
 }

@@ -14,6 +14,7 @@ class Playback {
         fs::path path;
         Target size;
         bool native;
+        GifLayout layout;
     };
     std::mutex guard;
     std::condition_variable available;
@@ -25,7 +26,7 @@ class Playback {
         std::unique_ptr<Job> job(static_cast<Job*>(param));
         auto& self = *job->owner;
         try {
-            GifReader gif(job->path, job->size, job->native);
+            GifReader gif(job->path, job->size, job->native, job->layout);
             // First frame is already on the GPU. Replay it to build the disposal state.
             if (gif.next().pixels.empty()) return;
             for (;;) {
@@ -51,13 +52,13 @@ public:
         available.notify_all();
     }
 
-    bool start(const Image& first, Target size, bool native, uint64_t now) {
+    bool start(const Image& first, Target size, bool native, uint64_t now, GifLayout layout = {}) {
         std::lock_guard lock(guard);
         ++ticket;
         queued = {};
         available.notify_all();
         due = now + first.delayMs;
-        auto job = std::make_unique<Job>(Job{this, ticket, first.file, size, native});
+        auto job = std::make_unique<Job>(Job{this, ticket, first.file, size, native, layout});
         if (!TrySubmitThreadpoolCallback(run, job.get(), nullptr)) return false;
         job.release();
         return true;

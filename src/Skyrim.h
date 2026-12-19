@@ -67,4 +67,5 @@ constexpr uintptr_t loadingMenuTable = 0x016B5038;
 constexpr uintptr_t loadingMenuRTTI = 0x019191D8;
 constexpr uintptr_t postDisplay = 0x0051E7F0;
 constexpr uintptr_t releaseManaged = 0x00ECB0E0;
+constexpr uintptr_t invokeMember = 0x00ECA860; // GFxValue::ObjectInterface::Invoke
 }

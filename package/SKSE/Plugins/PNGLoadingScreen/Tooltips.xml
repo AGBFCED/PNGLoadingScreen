@@ -8,9 +8,23 @@
     <Tip>해가 지기 전에 여관을 찾아두세요. 낯선 마을의 소문은 술잔을 따라 흐릅니다.</Tip>
   </Image>
 
-  <!-- 다른 번호를 추가하려면 아래 예시를 주석 밖으로 복사하세요.
-  <Image id="002" chance="30">
+  <!-- 같은 번호의 Image가 있으면 그 시작 태그에 속성만 추가하세요.
+       GIF만 적용됩니다. 기본 fit="ON"은 화면 비율에 맞춰 중앙 정렬합니다.
+       OFF는 원본 크기를 우선하고 공간이 부족할 때만 축소합니다.
+       position 선택지
+       top-left     top       top-right
+       left         center    right
+       bottom-left  bottom    bottom-right
+       margin은 네 방향 공통 픽셀 여백입니다. marginLeft, marginTop,
+       marginRight, marginBottom으로 각 방향을 덮어쓸 수 있습니다.
+       아래 예시는 주석 밖으로 복사하면 적용됩니다.
+
+  <Image id="002" chance="30" fit="ON">
     <Tip>여기에 002번 이미지의 설명을 적으세요.</Tip>
   </Image>
+  <Image id="003" fit="OFF" position="bottom-right" marginRight="80" marginBottom="180">
+    <Tip>여기에 003번 GIF의 설명을 적으세요.</Tip>
+  </Image>
+  <Image id="004" fit="OFF" position="left" margin="40"/>
   -->
 </Tooltips>

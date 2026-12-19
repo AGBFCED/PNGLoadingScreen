@@ -25,6 +25,34 @@ std::wstring attribute(IXmlReader* reader, const wchar_t* name, std::wstring fal
     return result;
 }
 
+bool readLayout(IXmlReader* reader, GifLayout& layout) {
+    const auto fit = attribute(reader, L"fit", L"ON");
+    if (!_wcsicmp(fit.c_str(), L"OFF")) layout.fit = false;
+    else if (_wcsicmp(fit.c_str(), L"ON")) return false;
+    const auto pos = attribute(reader, L"position", L"center");
+    constexpr const wchar_t* names[] = {
+        L"top-left", L"top", L"top-right", L"left", L"center", L"right",
+        L"bottom-left", L"bottom", L"bottom-right"
+    };
+    for (layout.position = 0; layout.position < 9; ++layout.position)
+        if (!_wcsicmp(names[layout.position], pos.c_str())) break;
+    if (layout.position == 9) return false;
+    auto margin = [&](const wchar_t* key, UINT& out, UINT fallback) {
+        const auto val = attribute(reader, key, std::to_wstring(fallback));
+        if (val.empty() || val.size() > 5) return false;
+        out = 0;
+        for (auto digit : val) {
+            if (digit < L'0' || digit > L'9') return false;
+            out = out * 10 + (digit - L'0');
+        }
+        return out <= 16384;
+    };
+    UINT all{};
+    return margin(L"margin", all, 0) && margin(L"marginLeft", layout.left, all) &&
+           margin(L"marginTop", layout.top, all) && margin(L"marginRight", layout.right, all) &&
+           margin(L"marginBottom", layout.bottom, all);
+}
+
 std::string textLine(std::wstring_view raw) {
     const auto start = raw.find_first_not_of(L" \t\n\r");
     if (start == raw.npos) return {};
@@ -60,10 +88,18 @@ bool parse(IXmlReader* r, Tooltips& result) {
                 const auto id = attribute(r, L"id");
                 int n = id.size() == 3 ? number(id) : -1;
                 int chance = number(attribute(r, L"chance", std::to_wstring(defaultChance)));
-                if (n <= 0 || chance < 0 || empty || !result.entries[n].lines.empty()) {
+                if (n <= 0 || result.entries[n].defined) {
                     ++result.ignored;
                     continue;
                 }
+                auto& entry = result.entries[n];
+                entry.defined = true;
+                if (!readLayout(r, entry.layout)) {
+                    entry.layout = {};
+                    ++result.invalidLayouts;
+                }
+                if (chance < 0) { ++result.ignored; continue; }
+                if (empty) continue;
                 slot = n;
                 result.entries[n].chance = chance;
             } else if (depth == 2 && tag == L"Tip") {
@@ -82,7 +118,6 @@ bool parse(IXmlReader* r, Tooltips& result) {
                 if (!text.empty()) result.entries[slot].lines.push_back(std::move(text));
             } else if (depth == 2 && slot) {
                 if (!result.entries[slot].lines.empty()) ++result.configured;
-                else ++result.ignored;
                 slot = 0;
             }
         }
@@ -112,6 +147,13 @@ bool Tooltips::load(const fs::path& path) noexcept {
         *this = std::move(parsed);
         return true;
     } catch (...) { return false; }
+}
+
+GifLayout Tooltips::layoutFor(const fs::path& file) const {
+    if (_wcsicmp(file.extension().c_str(), L".gif")) return {};
+    const auto stem = file.stem().wstring();
+    const int n = stem.size() == 3 ? number(stem) : -1;
+    return n > 0 ? entries[n].layout : GifLayout{};
 }
 
 const char* Tooltips::pick(const fs::path& file, std::mt19937& rng, Roll* result) const {

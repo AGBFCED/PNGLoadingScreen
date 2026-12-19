@@ -10,7 +10,7 @@ if errorlevel 1 goto fail
 if not exist build mkdir build
 if not exist dist\PNGLoadingScreen\SKSE\Plugins mkdir dist\PNGLoadingScreen\SKSE\Plugins
 set "opts=/nologo /std:c++20 /utf-8 /MT /O2 /EHsc /W4 /permissive- /DWIN32_LEAN_AND_MEAN /DNOMINMAX /Fo:build\"
-set "libs=d2d1.lib dwrite.lib ole32.lib shell32.lib windowscodecs.lib uuid.lib xmllite.lib shlwapi.lib"
+set "libs=ole32.lib shell32.lib windowscodecs.lib uuid.lib xmllite.lib shlwapi.lib"
 fxc.exe /nologo /O3 /T vs_5_0 /E vsMain /Vn backgroundVS /Fh build\BackgroundVS.h src\Background.hlsl
 if errorlevel 1 goto fail
 fxc.exe /nologo /O3 /T ps_5_0 /E psMain /Vn backgroundPS /Fh build\BackgroundPS.h src\Background.hlsl
@@ -24,15 +24,15 @@ build\Tests.exe on
 if errorlevel 1 goto fail
 build\Tests.exe off
 if errorlevel 1 goto fail
-build\Tests.exe native
+build\Tests.exe legacy
 if errorlevel 1 goto fail
 build\Tests.exe random
 if errorlevel 1 goto fail
 xcopy package\SKSE dist\PNGLoadingScreen\SKSE /I /Y /E >nul
 if errorlevel 1 goto fail
-tar.exe -acf dist\PNGLoadingScreen-SE-1.5.97-v0.6.0.zip -C dist\PNGLoadingScreen SKSE/Plugins/PNGLoadingScreen.dll SKSE/Plugins/PNGLoadingScreen.ini SKSE/Plugins/PNGLoadingScreen/Tooltips.xml SKSE/Plugins/PNGLoadingScreen/Images/QHD/README.txt SKSE/Plugins/PNGLoadingScreen/Images/FHD/README.txt
+tar.exe -acf dist\PNGLoadingScreen-SE-1.5.97-v0.7.0.zip -C dist\PNGLoadingScreen SKSE/Plugins/PNGLoadingScreen.dll SKSE/Plugins/PNGLoadingScreen.ini SKSE/Plugins/PNGLoadingScreen/Tooltips.xml SKSE/Plugins/PNGLoadingScreen/Images/QHD/README.txt SKSE/Plugins/PNGLoadingScreen/Images/FHD/README.txt
 if errorlevel 1 goto fail
-tar.exe -acf dist\PNGLoadingScreen-SE-1.5.97-v0.6.0-Update.zip -C dist\PNGLoadingScreen SKSE/Plugins/PNGLoadingScreen.dll
+tar.exe -acf dist\PNGLoadingScreen-SE-1.5.97-v0.7.0-Update.zip -C dist\PNGLoadingScreen SKSE/Plugins/PNGLoadingScreen.dll
 if errorlevel 1 goto fail
 :success
 popd

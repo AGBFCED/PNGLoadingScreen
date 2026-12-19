@@ -93,7 +93,7 @@ void checkTips(const fs::path& path) {
         <Image id="004" chance="-1"><Tip>bad</Tip></Image>
         <Image id="1"><Tip>bad</Tip></Image>
         <Image id="000"><Tip>bad</Tip></Image>
-        <Image id="017"><Tip>GIF 설명</Tip></Image>
+        <Image id="017" fit="OFF" position="right" marginRight="80"><Tip>GIF 설명</Tip></Image>
         <Image id="100"><Tip><![CDATA[다른 설명]]></Tip></Image>
         </Tooltips>)";
     CHECK(tips.load(path) && tips.configured == 4 && tips.ignored == 4);
@@ -108,31 +108,60 @@ struct MovieView {
     std::string rendered;
     int releases = 0;
     bool ready = true;
+    bool supportsMethod = true;
+    bool shown = true;
+    double alpha = 100;
+    int invokes = 0, sets = 0;
+    const char* data = nullptr;
     static bool get(void* ptr, se::MovieValue* value, const char* path) {
         auto view = static_cast<MovieView*>(ptr);
-        if (!view->ready || std::strcmp(path, "_root.Menu_mc.LoadingTextFader.LoadingText.textField.htmlText")) return false;
+        if (!view->ready) return false;
+        if (!std::strcmp(path, "_root.Menu_mc.LoadingTextFader._visible")) {
+            value->type = 2;
+            value->boolean = view->shown;
+            return true;
+        }
+        if (!std::strcmp(path, "_root.Menu_mc.LoadingTextFader._alpha")) {
+            value->type = 3;
+            value->number = view->alpha;
+            return true;
+        }
+        if (!std::strcmp(path, "_root.Menu_mc")) {
+            value->owner = value->object = view;
+            value->type = 0x48;
+            return true;
+        }
+        if (std::strcmp(path, "_root.Menu_mc.LoadingTextFader.LoadingText.textField.text")) return false;
         value->type = 0x44;
         value->owner = view;
-        value->object = view;
+        view->data = view->visible.c_str();
+        value->managed = &view->data;
         return true;
     }
-    static bool set(void* ptr, const char* path, const se::MovieValue* value, se::u32 flags) {
-        auto view = static_cast<MovieView*>(ptr);
-        CHECK(flags == 0);
-        if (value->type == 4) {
-            CHECK(!std::strcmp(path, "_root.Menu_mc.LoadingTextFader.LoadingText.textField.text"));
-            view->visible = value->string;
-        } else {
-            CHECK(value->type == 0x44 && std::strstr(path, ".htmlText"));
-            view->visible = "default";
-        }
+    static bool invoke(void* owner, void* obj, se::MovieValue* result, const char* name,
+                       se::MovieValue* arg, se::u32 count, bool isDisplay) {
+        CHECK(owner == obj && !result && count == 1 && arg->type == 4 && isDisplay);
+        CHECK(!std::strcmp(name, "SetLoadingText"));
+        auto view = static_cast<MovieView*>(owner);
+        if (!view->supportsMethod) return false;
+        ++view->invokes;
+        view->visible = arg->string;
         return true;
+    }
+    static void set(void* ptr, const char* path, se::MovieValue* value, se::u32 flags) {
+        auto view = static_cast<MovieView*>(ptr);
+        CHECK(flags == 0 && value->type == 4);
+        CHECK(!std::strcmp(path, "_root.Menu_mc.LoadingTextFader.LoadingText.textField.text"));
+        ++view->sets;
+        view->visible = value->string;
     }
     static void release(void* ptr, se::MovieValue*, void* object) {
-        CHECK(ptr == object);
-        ++static_cast<MovieView*>(ptr)->releases;
+        auto view = static_cast<MovieView*>(ptr);
+        CHECK(ptr == object || object == &view->data);
+        ++view->releases;
     }
 };
+void* methods[18]{};
 int draws = 0;
 struct Movie {
     ID3D11DeviceContext* context;
@@ -177,7 +206,7 @@ void checkExports() {
     static se::Messaging bus{2, listen};
     se::Interface api{0, se::runtime, 0, 0, [](se::u32 id) -> void* { return id == 5 ? &bus : nullptr; },
                       []() { return 7u; }};
-    CHECK(query(&api, &info) && load(&api) && info.infoVersion == 1 && info.version == 0x600);
+    CHECK(query(&api, &info) && load(&api) && info.infoVersion == 1 && info.version == 0x700);
     api.game = 0x01064920;
     CHECK(!query(&api, &info) && !load(&api));
     api.game = se::runtime;
@@ -233,7 +262,7 @@ Options checkImages(bool minimize) {
 }
 
 void checkPixels(ID3D11Device* device, ID3D11DeviceContext* context, ID3D11Texture2D* buffer,
-                 bool overlay, bool png = true, bool fixtureImage = true) {
+                 bool png = true, bool fixtureImage = true) {
     ComPtr<ID3D11Texture2D> staging;
     D3D11_TEXTURE2D_DESC read{};
     buffer->GetDesc(&read);
@@ -259,12 +288,104 @@ void checkPixels(ID3D11Device* device, ID3D11DeviceContext* context, ID3D11Textu
             }
         }
     }
-    CHECK(overlay ? bright > 30 : bright == 0);
-    std::printf("Caption readback %ux%u: %u bright pixels\n", read.Width, read.Height, bright);
+    CHECK(bright == 0); // no separate subtitle strip over the original UI
     context->Unmap(staging.Get(), 0);
 }
 
-void checkRenderer(Options opt, const fs::path& realPNG = {}, const fs::path& xml = {}) {
+
+void checkLayouts(const fs::path& dir, ID3D11Device* device, ID3D11DeviceContext* context) {
+    const auto file = dir / "gif/017.GIF";
+    const auto config = dir / "layout.xml";
+    const char* anchors[]{"top-left","top","top-right","left","center","right","bottom-left","bottom","bottom-right"};
+    std::ofstream out(config);
+    out << "<Tooltips>";
+    for (int i = 0; i < 9; ++i)
+        out << "<Image id='00" << i+1 << "' fit='off' position='" << anchors[i]
+            << "' margin='1' marginLeft='3' marginBottom='2'/>";
+    out << R"(<Image id="010" fit="ON" position="right" margin="5"/>
+        <Image id="011" fit="OFF" position="bad"><Tip>kept</Tip></Image>
+        <Image id="012" fit="OFF" marginLeft="-1"/>
+        <Image id="013" fit="xxx"/>
+        <Image id="014" fit="OFF" margin="99999999999"/>
+        <Image id="015" fit="OFF" position="bottom-right"/>
+        <Image id="017" fit="OFF" position="RIGHT" chance="0"><Tip>never</Tip></Image>
+        </Tooltips>)";
+    out.close();
+    Tooltips xml;
+    CHECK(xml.load(config) && xml.invalidLayouts == 4);
+    CHECK(xml.layoutFor("011.gif").fit && xml.entries[11].lines.size() == 1);
+    CHECK(xml.layoutFor("017.PNG").fit && !xml.layoutFor(file).fit && xml.layoutFor(file).position == 5);
+    CHECK(xml.layoutFor("020.gif").fit && xml.layoutFor("001.PNG").fit);
+    const Target target{20,14,DXGI_FORMAT_R8G8B8A8_UNORM};
+    CHECK((xml.layoutFor("010.gif").place(target, 2,1) == Placement{0,2,20,10}));
+    CHECK((xml.layoutFor("015.gif").place(target, 50,25) == Placement{0,4,20,10}));
+    CHECK((xml.layoutFor("001.gif").place(target, 50,25) == Placement{3,1,16,8}));
+    auto large = xml.layoutFor("009.gif");
+    CHECK((large.place({2560,1440,target.format},640,360) == Placement{1919,1078,640,360}));
+    CHECK((large.place({1920,1080,target.format},640,360) == Placement{1279,718,640,360}));
+    CHECK((GifLayout{}.place({2560,1440,target.format},640,360) == Placement{0,0,2560,1440}));
+    CHECK((GifLayout{}.place({1920,1080,target.format},640,360) == Placement{0,0,1920,1080}));
+    large.bottom = 5000;
+    CHECK((large.place(target,2,1) == Placement{18,13,2,1}));
+
+    Background bg;
+    bg.device = device;
+    bg.context = context;
+    CHECK(SUCCEEDED(device->CreateDeferredContext(0, &bg.deferred)));
+    CHECK(SUCCEEDED(device->CreateVertexShader(backgroundVS, sizeof backgroundVS, nullptr, &bg.vertex)));
+    CHECK(SUCCEEDED(device->CreatePixelShader(backgroundPS, sizeof backgroundPS, nullptr, &bg.pixel)));
+    D3D11_SAMPLER_DESC sd{};
+    sd.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
+    sd.AddressU = sd.AddressV = sd.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
+    sd.ComparisonFunc = D3D11_COMPARISON_NEVER;
+    sd.MaxAnisotropy = 1;
+    CHECK(SUCCEEDED(device->CreateSamplerState(&sd, &bg.sampler)));
+    bg.canScale = true;
+    CHECK(bg.upload(decode(file,target,true)));
+    Surface surface;
+    surface.size = target;
+    D3D11_TEXTURE2D_DESC d{};
+    d.Width = target.width;
+    d.Height = target.height;
+    d.Format = target.format;
+    d.ArraySize = d.MipLevels = d.SampleDesc.Count = 1;
+    d.BindFlags = D3D11_BIND_RENDER_TARGET;
+    CHECK(SUCCEEDED(device->CreateTexture2D(&d,nullptr,&surface.buffer)));
+    ComPtr<ID3D11Texture2D> staging;
+    d.BindFlags = 0;
+    d.Usage = D3D11_USAGE_STAGING;
+    d.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    CHECK(SUCCEEDED(device->CreateTexture2D(&d,nullptr,&staging)));
+    for (int i = 0; i < 11; ++i) {
+        auto layout = xml.entries[i == 10 ? 15 : i+1].layout;
+        auto cpu = decode(file, target, false, layout);
+        CHECK(cpu.pixels.size() == 280 && bg.paint(surface,layout));
+        context->CopyResource(staging.Get(),surface.buffer.Get());
+        D3D11_MAPPED_SUBRESOURCE map{};
+        CHECK(SUCCEEDED(context->Map(staging.Get(),0,D3D11_MAP_READ,0,&map)));
+        for (UINT y=0; y<14; ++y) for (UINT x=0; x<20; ++x) {
+            UINT left = i == 10 ? 18 : 3 + (i%3)*7;
+            UINT top = i == 10 ? 13 : 1 + (i/3)*5;
+            bool red = i == 9 ? y>=2 && y<12 : x>=left && x<left+2 && y==top;
+            auto actual = static_cast<unsigned*>(map.pData)[y*(map.RowPitch/4)+x];
+            CHECK(actual == (red ? 0xff0000ffu : 0xff000000u));
+            CHECK(cpu.pixels[y*20+x] == actual);
+        }
+        context->Unmap(staging.Get(),0);
+    }
+    // Same-size source would normally take the direct-copy shortcut.
+    Image same{file,target,std::vector<uint32_t>(280,0xff0000ff)};
+    CHECK(bg.upload(same) && bg.paint(surface,xml.entries[1].layout));
+    context->CopyResource(staging.Get(), surface.buffer.Get());
+    D3D11_MAPPED_SUBRESOURCE map{};
+    CHECK(SUCCEEDED(context->Map(staging.Get(),0,D3D11_MAP_READ,0,&map)));
+    auto pixels = static_cast<unsigned*>(map.pData);
+    CHECK(pixels[0]==0xff000000 && pixels[map.RowPitch/4 + 3]==0xff0000ff);
+    context->Unmap(staging.Get(),0);
+    std::puts("PASS: GIF 9 anchors, fit, margins, XML validation, D3D and WIC pixel equality");
+}
+
+void checkRenderer(Options opt, const fs::path& realImage = {}, const fs::path& xml = {}) {
     ComPtr<ID3D11Device> device;
     ComPtr<ID3D11DeviceContext> context;
     CHECK(SUCCEEDED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0,
@@ -281,17 +402,60 @@ void checkRenderer(Options opt, const fs::path& realPNG = {}, const fs::path& xm
     desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
     ComPtr<IDXGISwapChain1> chain;
     CHECK(SUCCEEDED(factory->CreateSwapChainForComposition(device.Get(), &desc, nullptr, &chain)));
-    if (!realPNG.empty()) {
+    methods[16] = reinterpret_cast<void*>(MovieView::set);
+    methods[17] = reinterpret_cast<void*>(MovieView::get);
+    if (realImage.empty()) checkLayouts(fs::absolute(L"build/test-data"),device.Get(),context.Get());
+    if (!realImage.empty()) {
         Background bg;
         CHECK(bg.initialize(chain.Get(), true));
-        CHECK(bg.upload(decode(realPNG, bg.source)));
+        if (!_wcsicmp(realImage.extension().c_str(), L".gif")) {
+            for (UINT h : {1440u,1080u}) {
+                const Target size{h * 16 / 9,h,DXGI_FORMAT_R8G8B8A8_UNORM};
+                Surface s;
+                s.size = size;
+                D3D11_TEXTURE2D_DESC d{};
+                d.Width = size.width;
+                d.Height = h;
+                d.Format = size.format;
+                d.ArraySize = d.MipLevels = d.SampleDesc.Count = 1;
+                d.BindFlags = D3D11_BIND_RENDER_TARGET;
+                CHECK(SUCCEEDED(device->CreateTexture2D(&d,nullptr,&s.buffer)));
+                d.BindFlags = 0;
+                d.Usage = D3D11_USAGE_STAGING;
+                d.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+                ComPtr<ID3D11Texture2D> staging;
+                CHECK(SUCCEEDED(device->CreateTexture2D(&d,nullptr,&staging)));
+                GifLayout layout{false,8,0,0,80,180};
+                GifReader raw(realImage,size,true), software(realImage,size,false,layout);
+                for (int j=0; j<2; ++j) {
+                    auto frame = raw.next(), ref = software.next();
+                    CHECK(!ref.pixels.empty() && bg.upload(frame));
+                    CHECK(bg.paint(s,{})); // fit ON
+                    auto fit = GifLayout{}.place(size,frame.target.width,frame.target.height);
+                    CHECK(fit.width == size.width || fit.height == size.height);
+                    CHECK(bg.paint(s,layout));
+                    auto rect = layout.place(size,frame.target.width,frame.target.height);
+                    std::printf("GIF %ux%u fit %ux%u, OFF x=%u y=%u w=%u h=%u\n",
+                        size.width,h,fit.width,fit.height,rect.x,rect.y,rect.width,rect.height);
+                    if (rect.width != frame.target.width || rect.height != frame.target.height) continue;
+                    context->CopyResource(staging.Get(),s.buffer.Get());
+                    D3D11_MAPPED_SUBRESOURCE map{};
+                    CHECK(SUCCEEDED(context->Map(staging.Get(),0,D3D11_MAP_READ,0,&map)));
+                    for (UINT y=0; y<h; ++y)
+                        CHECK(!std::memcmp(static_cast<BYTE*>(map.pData)+size_t(y)*map.RowPitch,
+                                           ref.pixels.data()+size_t(y)*size.width,size.width*4));
+                    context->Unmap(staging.Get(),0);
+                }
+            }
+        }
+        CHECK(bg.upload(decode(realImage, bg.source)));
         auto surface = bg.destination();
         CHECK(bg.paint(surface));
         CHECK(surface.size.width == 1706 && surface.size.height == 960);
         if (!xml.empty()) {
             Tooltips tips;
             CHECK(tips.load(xml));
-            int slot = std::stoi(realPNG.stem().wstring());
+            int slot = std::stoi(realImage.stem().wstring());
             CHECK(slot > 0 && slot <= 100 && !tips.entries[slot].lines.empty());
             D3D11_TEXTURE2D_DESC d{};
             surface.buffer->GetDesc(&d);
@@ -304,26 +468,27 @@ void checkRenderer(Options opt, const fs::path& realPNG = {}, const fs::path& xm
             CHECK(SUCCEEDED(device->CreateTexture2D(&d, nullptr, &ui)));
             CHECK(SUCCEEDED(device->CreateRenderTargetView(ui.Get(), nullptr, &view)));
             context->OMSetRenderTargets(1, view.GetAddressOf(), nullptr);
-            MovieView hidden{};
+            MovieView hidden{methods};
             Movie movie{context.Get(), ui.Get(), &hidden};
-            TooltipOverlay overlay;
+            se::LoadingText native;
+            uint64_t id = 0;
             for (auto& line : tips.entries[slot].lines) {
                 auto output = bg.destination();
                 CHECK(output.bound && bg.paint(output));
-                auto commands = overlay.record(bg, output, line.c_str());
-                CHECK(commands);
+                CHECK(native.sync(&movie,MovieView::release,MovieView::invoke,++id,line.c_str()) ==
+                      se::LoadingText::Result::method);
                 vanilla(&movie);
-                context->ExecuteCommandList(commands.Get(), TRUE);
-                checkPixels(device.Get(), context.Get(), ui.Get(), true, false, false);
+                CHECK(hidden.rendered == line);
+                checkPixels(device.Get(), context.Get(), ui.Get(), false, false);
             }
             context->OMSetRenderTargets(0, nullptr, nullptr);
-            std::printf("PASS: slot %03d, %zu XML captions on QHD output\n", slot, tips.entries[slot].lines.size());
+            std::printf("PASS: slot %03d, %zu XML captions in mock native UI at QHD\n", slot, tips.entries[slot].lines.size());
         }
         bg.canScale = false;
         bg.source = surface.size;
-        CHECK(bg.upload(decode(realPNG, bg.source)));
+        CHECK(bg.upload(decode(realImage, bg.source)));
         CHECK(bg.paint(bg.destination()));
-        std::puts("PASS: user PNG, QHD to 1706x960, GPU scaling and direct-copy fallback");
+        std::puts("PASS: user image, QHD to 1706x960, GPU scaling and direct-copy fallback");
         return;
     }
     se::NifData nif{&draws};
@@ -353,9 +518,7 @@ void checkRenderer(Options opt, const fs::path& realPNG = {}, const fs::path& xm
     auto display = reinterpret_cast<Display>(table[6]);
     auto player = active.load();
     player->releaseValue = MovieView::release;
-    void* methods[18]{};
-    methods[16] = reinterpret_cast<void*>(MovieView::set);
-    methods[17] = reinterpret_cast<void*>(MovieView::get);
+    player->invokeValue = MovieView::invoke;
     MovieView view{methods};
     CHECK(slots[8] == originalPresent && slots[13] == originalResize);
     CHECK(player->background.source.width == (opt.qhd ? 2560u : 1920u));
@@ -395,7 +558,7 @@ void checkRenderer(Options opt, const fs::path& realPNG = {}, const fs::path& xm
             for (int frame = 0; frame < 3; ++frame) {
                 display(&movie);
                 CHECK(player->screenRandom == expected && player->customScreen == choose);
-                CHECK(view.visible == "default");
+                CHECK(view.visible == (choose ? player->selectedTip : "default"));
             }
             CHECK(draws == before + 3 && nif.model == &draws);
             if (choose) {
@@ -403,11 +566,11 @@ void checkRenderer(Options opt, const fs::path& realPNG = {}, const fs::path& xm
                 CHECK(player->frames == 3 && view.rendered != "default");
                 CHECK(prior.empty() || prior != player->current);
                 prior = player->current;
-                checkPixels(device.Get(), context.Get(), buffer.Get(), opt.tooltipOverlay);
+                checkPixels(device.Get(), context.Get(), buffer.Get());
                 wait();
             } else {
                 ++native;
-                CHECK(!player->frames && !player->submissions && view.rendered == "default" && !player->selectedTip);
+                CHECK(!player->frames && !player->writes && view.rendered == "default" && !player->selectedTip);
                 CHECK(player->tipRandom == tipBefore && player->current == imageBefore);
                 CHECK(player->lastDraw == previousDraw);
                 context->CopyResource(staging.Get(), buffer.Get());
@@ -441,20 +604,25 @@ void checkRenderer(Options opt, const fs::path& realPNG = {}, const fs::path& xm
         CHECK(view.rendered == "default" && !view.releases);
         send("Loading Menu", true);
         draws = 0;
+        view.alpha = 0;
         display(&movie);
+        CHECK(player->lastFader == Player::Fader::transparent && view.alpha == 0);
+        view.alpha = 100;
         CHECK(player->frames == 1 && draws == 1);
-        CHECK(view.rendered == (opt.tooltipOverlay ? " " :
-                                player->current.stem() == "001" ? "한글 & 문구" : "다른 설명"));
-        CHECK(player->submissions == (opt.tooltipOverlay ? 1u : 0u));
-        CHECK(view.visible == "default" && view.releases == 1);
+        CHECK(view.rendered == (player->current.stem() == "001" ? "한글 & 문구" : "다른 설명"));
+        CHECK(view.visible == view.rendered && view.invokes == 1 && !view.sets && view.releases == 3);
+        CHECK(player->verified == 1 && player->writes == 1);
         const auto rngAfterDraw = player->tipRandom;
-        checkPixels(device.Get(), context.Get(), buffer.Get(), opt.tooltipOverlay);
+        checkPixels(device.Get(), context.Get(), buffer.Get());
         first = player->current;
         send("Loading Menu", true);
         send("Loading Menu", true);
         display(&movie);
         CHECK(player->frames == 2 && player->current == first && draws == 2);
-        CHECK(player->tipRandom == rngAfterDraw && view.visible == "default" && view.releases == 2);
+        CHECK(player->tipRandom == rngAfterDraw && view.visible == view.rendered && view.releases == 4);
+        CHECK(player->verified == 2 && player->writes == 1 && view.invokes == 1);
+        CHECK(player->lastFader == Player::Fader::active);
+        view.visible = "new game hint"; // the menu rotated its text between frames
         // Simulate an upscaler drawing the UI on a separate output-sized surface.
         D3D11_TEXTURE2D_DESC d{};
         buffer->GetDesc(&d);
@@ -468,9 +636,13 @@ void checkRenderer(Options opt, const fs::path& realPNG = {}, const fs::path& xm
         CHECK(SUCCEEDED(device->CreateRenderTargetView(ui.Get(), nullptr, &rtv)));
         context->OMSetRenderTargets(1, rtv.GetAddressOf(), nullptr);
         movie.target = ui.Get();
+        view.shown = false;
         display(&movie);
+        CHECK(player->lastFader == Player::Fader::hidden && !view.shown);
+        view.shown = true;
         CHECK(player->previous.width == d.Width);
-        checkPixels(device.Get(), context.Get(), ui.Get(), opt.tooltipOverlay);
+        CHECK(view.rendered == player->selectedTip && player->writes == 2 && view.invokes == 2);
+        checkPixels(device.Get(), context.Get(), ui.Get());
         // A scaled draw into a bound target must preserve the game's pipeline.
         rtv.Reset();
         CHECK(SUCCEEDED(device->CreateRenderTargetView(buffer.Get(), nullptr, &rtv)));
@@ -484,19 +656,20 @@ void checkRenderer(Options opt, const fs::path& realPNG = {}, const fs::path& xm
         ComPtr<ID3D11RenderTargetView> after;
         context->OMGetRenderTargets(1, &after, nullptr);
         CHECK(after.Get() == rtv.Get());
-        checkPixels(device.Get(), context.Get(), buffer.Get(), opt.tooltipOverlay);
+        checkPixels(device.Get(), context.Get(), buffer.Get());
         context->OMSetRenderTargets(0, nullptr, nullptr);
     }
     wait();
     send("Loading Menu", false);
-    CHECK(!player->open && !player->frames && !player->submissions && player->sequence == 3);
+    CHECK(!player->open && !player->frames && !player->writes && player->sequence == 3);
     notifySKSE(se::postLoadGame, reinterpret_cast<void*>(1));
     CHECK(SUCCEEDED(chain->ResizeBuffers(2, 1280, 720, DXGI_FORMAT_UNKNOWN, 0)));
     player->tips.entries[1].chance = player->tips.entries[100].chance = 0;
     Movie textOnly{nullptr, nullptr, &view};
     send("Loading Menu", true);
     display(&textOnly);
-    CHECK(view.rendered == "default" && view.releases == 4 && !player->submissions);
+    CHECK(view.rendered == "new game hint" && !player->writes && !player->verified);
+    view.visible = "default";
     CHECK(player->frames == 1 && first != player->current && player->previous.width == 1280);
     CHECK(draws == 5);
     wait();
@@ -533,10 +706,11 @@ void checkRenderer(Options opt, const fs::path& realPNG = {}, const fs::path& xm
     Movie animated{context.Get(), resized.Get(), &view};
     view.ready = false;
     display(&animated);
-    CHECK(view.rendered == "default" && player->tipReported == opt.tooltipOverlay);
-    checkPixels(device.Get(), context.Get(), resized.Get(), opt.tooltipOverlay, false);
+    CHECK(view.rendered == "default" && !player->verified);
+    checkPixels(device.Get(), context.Get(), resized.Get(), false);
     view.ready = true;
     CHECK(player->gifStart.delayMs == 80 && player->background.content.width == 2);
+    CHECK(!player->layout.fit && player->layout.position == 5 && player->layout.right == 80);
     CHECK(player->animation.poll(0).pixels.empty());
     Image next;
     for (int i = 0; i < 200 && next.pixels.empty(); ++i) {
@@ -545,8 +719,8 @@ void checkRenderer(Options opt, const fs::path& realPNG = {}, const fs::path& xm
     }
     CHECK(next.delayMs == 50 && player->background.update(next));
     display(&animated);
-    CHECK(view.rendered == (opt.tooltipOverlay ? " " : "GIF 설명") && view.visible == "default" && player->tipReported);
-    checkPixels(device.Get(), context.Get(), resized.Get(), opt.tooltipOverlay, false);
+    CHECK(view.rendered == "GIF 설명" && view.visible == view.rendered && player->verified == 1);
+    checkPixels(device.Get(), context.Get(), resized.Get(), false);
     CHECK(player->frames == 2);
     send("Loading Menu", false);
     CHECK(player->animation.poll(UINT64_MAX).pixels.empty());
@@ -559,11 +733,14 @@ void checkRenderer(Options opt, const fs::path& realPNG = {}, const fs::path& xm
         send("Loading Menu", true);
         display(&animated);
         display(&animated);
-        CHECK(player->submissions == (opt.tooltipOverlay ? 2u : 0u));
-        checkPixels(device.Get(), context.Get(), resized.Get(), opt.tooltipOverlay, false);
+        CHECK(player->verified == (view.ready ? 2u : 0u));
+        if (view.ready) CHECK(view.rendered == "GIF 설명" && player->writes == 1);
+        checkPixels(device.Get(), context.Get(), resized.Get(), false);
         send("Loading Menu", false);
     }
-    if (opt.tooltipOverlay) {
+    {
+        view.supportsMethod = false;
+        view.visible = "fresh";
         view.ready = true;
         player->background.canScale = false;
         // Simulate a direct-copy only device.
@@ -573,7 +750,13 @@ void checkRenderer(Options opt, const fs::path& realPNG = {}, const fs::path& xm
         player->gifStart = {};
         send("Loading Menu", true);
         display(&animated);
-        CHECK(player->overlayFailed && !player->submissions && view.rendered == "GIF 설명");
+        CHECK(view.sets == 1 && player->writes == 1 && view.rendered == "GIF 설명");
+        send("Loading Menu", false);
+        view.visible = "externally updated";
+        player->tips.entries[17].chance = 0;
+        send("Loading Menu", true);
+        display(&animated);
+        CHECK(view.sets == 1 && view.rendered == "externally updated");
         send("Loading Menu", false);
     }
 }
@@ -607,12 +790,10 @@ int wmain(int argc, wchar_t** argv) {
         return 0;
     }
     auto options = checkImages(wcscmp(argv[1], L"off") != 0);
-    CHECK(options.tooltipOverlay);
-    if (!wcscmp(argv[1], L"native")) {
+    if (!wcscmp(argv[1], L"legacy")) {
         auto data = fs::absolute(L"build/test-data");
-        std::ofstream(data / "SKSE/Plugins/PNGLoadingScreen.ini", std::ios::app) << "TooltipRenderer=nAtIvE\n";
+        std::ofstream(data / "SKSE/Plugins/PNGLoadingScreen.ini", std::ios::app) << "TooltipRenderer=OVERLAY\n";
         options = readOptions(data);
-        CHECK(!options.tooltipOverlay);
     }
     checkRenderer(options);
     std::printf("PASS: SKSE, character gate, save sentinels, PNG/GIF playback, WARP, UI, resize, minimize=%ls\n", argv[1]);
