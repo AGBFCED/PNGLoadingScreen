@@ -71,6 +71,9 @@ struct Image {
     Target target{};
     std::vector<std::uint32_t> pixels;
     UINT delayMs = 0;
+    // Empty for a complete canvas. WIC can return just the animated region
+    // after the initial upload has established the black margins.
+    Placement patch{};
     ComPtr<ID3D11Texture2D> upload(ID3D11Device* device) const;
 };
 Image decode(const fs::path& file, Target target, bool nativeGif = false, GifLayout layout = {});
@@ -82,6 +85,6 @@ class GifReader {
 public:
     GifReader(const fs::path& file, Target target, bool nativeGif, GifLayout layout = {});
     ~GifReader();
-    Image next();
+    Image next(bool regionOnly = false);
 };
 }

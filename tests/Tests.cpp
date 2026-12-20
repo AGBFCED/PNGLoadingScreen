@@ -207,13 +207,13 @@ void checkExports() {
     se::Interface api{0, se::runtime, 0, 0, [](se::u32 id) -> void* { return id == 5 ? &bus : nullptr; },
                       []() { return 7u; }};
     auto version = reinterpret_cast<const se::VersionData*>(GetProcAddress(dll,"SKSEPlugin_Version"));
-    CHECK(version && version->dataVersion == 1 && version->pluginVersion == 0xA00);
+    CHECK(version && version->dataVersion == 1 && version->pluginVersion == 0xA01);
     CHECK(!std::strcmp(version->name,"PNGLoadingScreen") && !version->independence && !version->independenceEx);
     CHECK(version->compatible[0]==0x01050610 && version->compatible[1]==0x01064920 && !version->compatible[2]);
     api.game = 0x01064920;
-    CHECK(load(&api) && query(&api,&info) && info.version == 0xA00);
+    CHECK(load(&api) && query(&api,&info) && info.version == 0xA01);
     api.game = se::runtime;
-    CHECK(query(&api, &info) && load(&api) && info.infoVersion == 1 && info.version == 0xA00);
+    CHECK(query(&api, &info) && load(&api) && info.infoVersion == 1 && info.version == 0xA01);
     for (auto other : {0u,0x01064921u,0x010649b1u,0x01062800u,0x01070680u}) {
         api.game = other;
         CHECK(!query(&api, &info) && !load(&api));
@@ -608,7 +608,89 @@ void checkEditor(ID3D11Device* device) {
     std::puts("PASS: framework mock, PNG/GIF previews, selection, placement, pause, UTF-8 edit, XML backup and conflict guard");
 }
 
-void checkRenderer(Options opt, const fs::path& realImage = {}, const fs::path& xml = {}) {
+void checkProxy(Player& player, Display display, MovieView& view) {
+    auto& bg = player.background;
+    CHECK(bg.uiCopy && !bg.canScale && !bg.deferred && !bg.vertex && !bg.pixel);
+    auto dev = bg.device.Get();
+    auto ctx = bg.context.Get();
+    ComPtr<ID3D11Texture2D> proxy, ui, other, staging;
+    ComPtr<ID3D11RenderTargetView> proxyView, uiView, otherView;
+    CHECK(SUCCEEDED(bg.chain->GetBuffer(0,IID_PPV_ARGS(&proxy))));
+    CHECK(SUCCEEDED(dev->CreateRenderTargetView(proxy.Get(),nullptr,&proxyView)));
+    D3D11_TEXTURE2D_DESC d{};
+    proxy->GetDesc(&d);
+    CHECK(d.Width==1706 && d.Height==960);
+    d.Width=2560;
+    d.Height=1440;
+    d.BindFlags=D3D11_BIND_RENDER_TARGET|D3D11_BIND_SHADER_RESOURCE;
+    d.MiscFlags=D3D11_RESOURCE_MISC_SHARED;
+    CHECK(SUCCEEDED(dev->CreateTexture2D(&d,nullptr,&ui)));
+    CHECK(SUCCEEDED(dev->CreateRenderTargetView(ui.Get(),nullptr,&uiView)));
+    d.MiscFlags=0;
+    CHECK(SUCCEEDED(dev->CreateTexture2D(&d,nullptr,&other)));
+    CHECK(SUCCEEDED(dev->CreateRenderTargetView(other.Get(),nullptr,&otherView)));
+    d.BindFlags=0;
+    d.Usage=D3D11_USAGE_STAGING;
+    d.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+    CHECK(SUCCEEDED(dev->CreateTexture2D(&d,nullptr,&staging)));
+    auto matches = [&](const Image& ref) {
+        ctx->CopyResource(staging.Get(),ui.Get());
+        D3D11_MAPPED_SUBRESOURCE map{};
+        CHECK(SUCCEEDED(ctx->Map(staging.Get(),0,D3D11_MAP_READ,0,&map)));
+        for (UINT y=0; y<d.Height; ++y)
+            CHECK(!std::memcmp(static_cast<BYTE*>(map.pData)+size_t(y)*map.RowPitch,
+                               ref.pixels.data()+size_t(y)*d.Width,d.Width*4));
+        ctx->Unmap(staging.Get(),0);
+    };
+    Movie movie{ctx,nullptr,&view};
+    notifySKSE(se::preLoadGame);
+    ctx->OMSetRenderTargets(1,uiView.GetAddressOf(),nullptr);
+    for (int i=0; i<8; ++i) {
+        send("Loading Menu",true);
+        display(&movie);
+        CHECK(player.frames==1 && player.previous==bg.source && player.gifStart.delayMs==80);
+        CHECK(view.rendered=="GIF 설명");
+        matches(player.gifStart);
+        if (!i) {
+            GifReader ref(player.current,bg.source,false,player.layout);
+            ref.next();
+            auto second = ref.next();
+            Image next;
+            for (int j=0; j<300 && next.pixels.empty(); ++j) {
+                Sleep(5);
+                next=player.animation.poll(UINT64_MAX);
+            }
+            CHECK(next.patch==player.layout.place(bg.source,2,1) && next.pixels.size()==2);
+            CHECK(!next.upload(dev));
+            CHECK(bg.update(next) && bg.paint(bg.destination()));
+            matches(second);
+            next.patch.x=UINT_MAX;
+            CHECK(!bg.update(next));
+        }
+        send("Loading Menu",false);
+        display(&movie);
+        CHECK(!player.frames && player.animation.poll(UINT64_MAX).pixels.empty());
+    }
+    send("Loading Menu",true);
+    ctx->OMSetRenderTargets(1,proxyView.GetAddressOf(),nullptr);
+    display(&movie);
+    ctx->OMSetRenderTargets(1,otherView.GetAddressOf(),nullptr);
+    display(&movie);
+    ID3D11RenderTargetView* mrt[]{uiView.Get(),otherView.Get()};
+    ctx->OMSetRenderTargets(2,mrt,nullptr);
+    display(&movie);
+    CHECK(!player.frames && player.skippedUi==3);
+    D3D11_VIEWPORT viewport{0,0,2560,1440,0,1};
+    ctx->RSSetViewports(1,&viewport);
+    ctx->OMSetRenderTargets(1,otherView.GetAddressOf(),nullptr);
+    display(&movie);
+    CHECK(player.frames==1 && player.skippedUi==3 && view.rendered=="GIF 설명");
+    send("Loading Menu",false);
+    ctx->OMSetRenderTargets(0,nullptr,nullptr);
+    std::puts("PASS: 8 first-frame QHD loads, GIF region updates, skip proxy/MRT, UI retry and close");
+}
+
+void checkRenderer(Options opt, const fs::path& realImage = {}, const fs::path& xml = {}, bool upscaler=false) {
     ComPtr<ID3D11Device> device;
     ComPtr<ID3D11DeviceContext> context;
     CHECK(SUCCEEDED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0,
@@ -679,14 +761,17 @@ void checkRenderer(Options opt, const fs::path& realImage = {}, const fs::path& 
         if (!xml.empty()) {
             Tooltips tips;
             CHECK(tips.load(xml));
+            Background outputBg;
+            CHECK(outputBg.initialize(chain.Get(),true,true));
+            CHECK(outputBg.upload(decode(realImage,outputBg.source,false,tips.layoutFor(realImage))));
             int slot = std::stoi(realImage.stem().wstring());
             CHECK(slot > 0 && slot <= maxSlot && !tips.entries[slot].lines.empty());
             D3D11_TEXTURE2D_DESC d{};
             surface.buffer->GetDesc(&d);
             d.Width = 2560;
             d.Height = 1440;
-            d.BindFlags = D3D11_BIND_RENDER_TARGET;
-            d.MiscFlags = 0;
+            d.BindFlags = D3D11_BIND_RENDER_TARGET|D3D11_BIND_SHADER_RESOURCE;
+            d.MiscFlags = D3D11_RESOURCE_MISC_SHARED;
             ComPtr<ID3D11Texture2D> ui;
             ComPtr<ID3D11RenderTargetView> view;
             CHECK(SUCCEEDED(device->CreateTexture2D(&d, nullptr, &ui)));
@@ -697,8 +782,8 @@ void checkRenderer(Options opt, const fs::path& realImage = {}, const fs::path& 
             se::LoadingText native;
             uint64_t id = 0;
             for (auto& line : tips.entries[slot].lines) {
-                auto output = bg.destination();
-                CHECK(output.bound && bg.paint(output));
+                auto output = outputBg.destination();
+                CHECK(output.bound && outputBg.paint(output));
                 CHECK(native.sync(&movie,MovieView::release,MovieView::invoke,++id,line.c_str()) ==
                       se::LoadingText::Result::method);
                 vanilla(&movie);
@@ -728,7 +813,7 @@ void checkRenderer(Options opt, const fs::path& realImage = {}, const fs::path& 
     void* originalPresent = slots[8];
     void* originalResize = slots[13];
     auto start = [&](Options options) {
-        return activate(chain.Get(), options, &draws, subscribe, &screens, table, opt.qhd ? se::ae1170 : se::se97);
+        return activate(chain.Get(), options, &draws, subscribe, &screens, table, opt.qhd ? se::ae1170 : se::se97,upscaler);
     };
     auto invalid = opt;
     invalid.enabled = false;
@@ -746,6 +831,7 @@ void checkRenderer(Options opt, const fs::path& realImage = {}, const fs::path& 
     MovieView view{methods};
     CHECK(slots[8] == originalPresent && slots[13] == originalResize);
     CHECK(player->background.source.width == (opt.qhd ? 2560u : 1920u));
+    if (upscaler) return checkProxy(*player,display,view);
     send("InventoryMenu", true);
     CHECK(!player->open && !player->frames);
     auto wait = [&] {
@@ -847,7 +933,7 @@ void checkRenderer(Options opt, const fs::path& realImage = {}, const fs::path& 
         CHECK(player->verified == 2 && player->writes == 1 && view.invokes == 1);
         CHECK(player->lastFader == Player::Fader::active);
         view.visible = "new game hint"; // the menu rotated its text between frames
-        // Simulate an upscaler drawing the UI on a separate output-sized surface.
+        // With no upscaler present, never choose an unrelated same-size target.
         D3D11_TEXTURE2D_DESC d{};
         buffer->GetDesc(&d);
         d.Width = player->background.source.width;
@@ -859,14 +945,14 @@ void checkRenderer(Options opt, const fs::path& realImage = {}, const fs::path& 
         CHECK(SUCCEEDED(device->CreateTexture2D(&d, nullptr, &ui)));
         CHECK(SUCCEEDED(device->CreateRenderTargetView(ui.Get(), nullptr, &rtv)));
         context->OMSetRenderTargets(1, rtv.GetAddressOf(), nullptr);
-        movie.target = ui.Get();
+        movie.target = buffer.Get();
         view.shown = false;
         display(&movie);
         CHECK(player->lastFader == Player::Fader::hidden && !view.shown);
         view.shown = true;
-        CHECK(player->previous.width == d.Width);
+        CHECK(player->previous.width == describe(buffer.Get()).width);
         CHECK(view.rendered == player->selectedTip && player->writes == 2 && view.invokes == 2);
-        checkPixels(device.Get(), context.Get(), ui.Get());
+        checkPixels(device.Get(), context.Get(), buffer.Get());
         // A scaled draw into a bound target must preserve the game's pipeline.
         rtv.Reset();
         CHECK(SUCCEEDED(device->CreateRenderTargetView(buffer.Get(), nullptr, &rtv)));
@@ -1131,6 +1217,14 @@ int wmain(int argc, wchar_t** argv) {
         return 0;
     }
     auto options = checkImages(wcscmp(argv[1], L"off") != 0);
+    if (!wcscmp(argv[1], L"proxy")) {
+        options.rendering = Rendering::full;
+        options.folder = fs::absolute(L"build/test-data-1000/proxy");
+        fs::create_directories(options.directory());
+        gifFixture(options.directory()/"017.gif");
+        checkRenderer(options,{},{},true);
+        return 0;
+    }
     if (!wcscmp(argv[1], L"on")) checkCapacity(fs::absolute(L"build/test-data-1000/all"));
     if (!wcscmp(argv[1], L"legacy")) {
         auto data = fs::absolute(L"build/test-data-1000");

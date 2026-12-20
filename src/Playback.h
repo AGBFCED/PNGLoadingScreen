@@ -30,7 +30,8 @@ class Playback {
         try {
             GifReader gif(job->path, job->size, job->native, job->layout);
             // First frame is already on the GPU. Replay it to build the disposal state.
-            if (gif.next().pixels.empty()) return;
+            const bool regionOnly = !job->native && !job->preview;
+            if (gif.next(regionOnly).pixels.empty()) return;
             for (;;) {
                 std::unique_lock lock(self.guard);
                 auto ready = [&] {
@@ -41,7 +42,7 @@ class Playback {
                 } else self.available.wait(lock,ready);
                 if (self.ticket != job->ticket) return;
                 lock.unlock();
-                auto frame = gif.next();
+                auto frame = gif.next(regionOnly);
                 if (frame.pixels.empty() || !frame.delayMs) return;
                 lock.lock();
                 if (self.ticket != job->ticket) return;

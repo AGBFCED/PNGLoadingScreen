@@ -1,8 +1,12 @@
-# PNG Loading Screen 0.10.0
+# PNG Loading Screen 0.10.1
 
 스카이림에서 직접 찍은 스크린샷이나 좋아하는 GIF를 로딩 화면으로 쓸 수 있는 SKSE 플러그인입니다. PNG와 GIF를 변환 없이 해상도별 폴더에 넣으면 캐릭터를 불러올 때부터 무작위로 표시합니다. 이미지마다 짧은 이야기나 플레이 팁을 붙여 보세요.
 
-**[처음 설치하는 분용 전체 ZIP](dist/PNGLoadingScreen-Steam-1.5.97-1.6.1170-v0.10.0.zip)** · **[기존 사용자용 DLL 업데이트 ZIP](dist/PNGLoadingScreen-Steam-1.5.97-1.6.1170-v0.10.0-Update.zip)** · [MO2 설치 안내](#mo2-설치와-업데이트)
+**[처음 설치하는 분용 전체 ZIP](https://github.com/AGBFCED/PNGLoadingScreen/releases/download/v0.10.1/PNGLoadingScreen-Steam-1.5.97-1.6.1170-v0.10.1.zip)** · **[기존 사용자용 DLL 업데이트 ZIP](https://github.com/AGBFCED/PNGLoadingScreen/releases/download/v0.10.1/PNGLoadingScreen-Steam-1.5.97-1.6.1170-v0.10.1-Update.zip)** · [MO2 설치 안내](#mo2-설치와-업데이트)
+
+## 0.10.1 변경 사항
+
+Skyrim Upscaler를 사용할 때 이미지가 로딩 끝에 잠깐만 보이는 문제를 줄이기 위해 UI가 표시되는 해상도에 맞춰 배경을 출력합니다. GIF는 첫 화면 이후 이미지 영역만 갱신합니다. 기존 INI와 XML은 그대로 사용할 수 있습니다.
 
 ## 주요 특징
 
@@ -26,7 +30,7 @@ Windows x64 Steam용 DLL 하나가 아래 두 버전을 지원합니다. 이 플
 ## MO2 설치와 업데이트
 
 1. 게임을 종료합니다. 기존 이미지와 직접 편집한 `Tooltips.xml`은 먼저 별도 폴더에 보관하세요. 같은 이름의 XML은 병합 설치 때 덮어쓸 수 있습니다.
-2. 기존 사용자라면 MO2에서 [업데이트 ZIP](dist/PNGLoadingScreen-Steam-1.5.97-1.6.1170-v0.10.0-Update.zip)을 기존 모드에 **병합**하세요. 이 ZIP은 DLL만 갱신합니다. **교체**를 선택하면 기존 이미지, INI, XML이 사라질 수 있습니다. 기존 INI에 `TooltipRenderer=OVERLAY`가 남아 있어도 게임의 기본 설명 칸을 사용합니다. 처음 설치할 때만 [전체 ZIP](dist/PNGLoadingScreen-Steam-1.5.97-1.6.1170-v0.10.0.zip)을 사용하세요.
+2. 기존 사용자라면 MO2에서 [업데이트 ZIP](https://github.com/AGBFCED/PNGLoadingScreen/releases/download/v0.10.1/PNGLoadingScreen-Steam-1.5.97-1.6.1170-v0.10.1-Update.zip)을 기존 모드에 **병합**하세요. 이 ZIP은 DLL만 갱신합니다. **교체**를 선택하면 기존 이미지, INI, XML이 사라질 수 있습니다. 기존 INI에 `TooltipRenderer=OVERLAY`가 남아 있어도 게임의 기본 설명 칸을 사용합니다. 처음 설치할 때만 [전체 ZIP](https://github.com/AGBFCED/PNGLoadingScreen/releases/download/v0.10.1/PNGLoadingScreen-Steam-1.5.97-1.6.1170-v0.10.1.zip)을 사용하세요.
 3. MO2에서 모드 폴더를 열고 아래 경로에 이미지를 넣습니다. 기존 `Images\001.png`는 `Images\QHD\001.png`로 복사하세요. 루트에 남은 파일은 읽지 않습니다.
 4. SKSE로 실행하고 저장 불러오기, 실내외 이동, 빠른 이동을 확인합니다. 텍스트 편집기로 INI를 바꾼 뒤에는 게임을 다시 시작하세요. 이미지와 XML은 메뉴에서 다시 읽을 수 있습니다.
 
@@ -153,7 +157,7 @@ SSE Display Tweaks에서 로딩 레코드를 모두 차단하면 게임이 표�
 - `SetLoadingText: matching readback`은 메뉴에 전달한 문구와 다시 읽은 문자열이 일치했다는 뜻입니다. `Native tip writes`는 확인된 쓰기 횟수이고 `matching reads`는 문구가 일치한 프레임 수입니다. 실제 가시성은 게임에서 확인하세요.
 - `Native hint fader`는 UI가 해당 정보를 제공할 때 숨김(`hidden`), 완전 투명(`zero alpha`), 불투명도 0 초과(`positive alpha`) 상태 변화를 기록합니다. 상위 UI나 화면 전체가 가려진 경우까지는 알 수 없습니다.
 - `Image fit`은 GPU 경로의 화면 맞춤 설정과 출력 좌표, 크기입니다. `invalid image layouts`는 잘못된 배치 설정으로 기본값을 사용한 번호 수입니다.
-- 버전 0.10.0, 선택한 폴더, 내부 버퍼 크기와 `Active.`를 확인합니다.
+- 버전 0.10.1, 선택한 폴더, 내부 버퍼 크기와 `Active.`를 확인합니다.
 - `SKSE PreLoadGame`은 저장 불러오기 알림이고 `Loading Menu open`은 메뉴 열림 알림입니다. `Drew ... before UI`는 배경 그리기를 제출한 시점입니다. 실제 모니터에 표시된 시점까지 측정하지는 않습니다.
 - 로딩 종료 시 `Background draws`에 그리기 횟수가 기록됩니다. 캐릭터를 불러오기 전이나 기존 화면이 선택된 경우에는 0이 정상입니다. `No PNG/GIF in slots 001..1000`은 선택한 폴더에 허용된 파일명이 없다는 뜻입니다.
 - 일반적인 GPU 크기 조절을 사용할 수 없는 장치에서는 Windows WIC로 내부 버퍼에 맞추며 해상도 변경 후 재시작이 필요할 수 있습니다.
@@ -165,6 +169,17 @@ SSE Display Tweaks에서 로딩 레코드를 모두 차단하면 게임이 표�
 - 모의 저장, 삭제, 불러오기 알림 테스트에서 임시 `.ess`와 `.skse` 파일의 내용과 수정 시각이 유지됐습니다. 실제 Skyrim에서 장기 저장과 재불러오기까지 검증한 결과는 아닙니다. 첫 검증 때 기존 수동 저장은 남겨 두고 새 슬롯을 이용하는 편이 안전합니다.
 
 ## 개발용 검증
+
+### 0.10.1 업스케일러 호환성 테스트
+
+Steam 1.5.97에서 릴리즈 후보판으로 진행한 로딩 5회 모두 2560×1440 출력을 선택했고 출력 대상 검사에서 건너뛴 프레임은 없었습니다. 로딩 후 눈동자가 사라지는 현상과 이 플러그인의 인과관계는 확인되지 않았습니다.
+
+- Skyrim Upscaler의 내부 해상도가 선택한 출력 해상도보다 작고 RGBA8 형식이면 로딩 메뉴에 연결된 출력 대상의 크기, 형식, 개수, 공유 속성과 뷰포트를 검사합니다. 조건을 충족하는 화면이 없으면 그 프레임을 건너뛰고 다음 프레임에 다시 확인합니다. 내부 버퍼에 뒤늦게 그리지 않습니다.
+- 이 경로에서는 Windows WIC가 이미지를 배치하고 DLL이 완성된 배경을 UI보다 먼저 복사합니다. GIF는 첫 화면 이후 이미지 영역만 갱신합니다. 다른 환경에서는 스왑 체인의 백버퍼를 사용합니다.
+- 로그에서 `0.10.1`, `UI-copy accepted`, `UI-copy skipped frames`와 `Background draws`를 확인하세요. 출력 대상이 계속 거부되면 커스텀 배경이 보이지 않을 수 있습니다. 그리기 기록만으로 실제 표시 여부를 판단할 수 없습니다.
+- `.\build\Tests.exe proxy`는 1706×960 내부 버퍼와 2560×1440 출력에서 연속 로딩 8회, 첫 프레임, GIF 부분 갱신, 잘못된 대상 건너뛰기와 재시도를 검사합니다. 게임에서는 동일한 저장으로 캐릭터 불러오기와 실내외 이동을 반복해 로딩 이미지와 로딩 후 눈동자를 각각 확인하세요.
+
+### 빌드 및 테스트
 
 Visual Studio 2022 C++ 데스크톱 개발 도구, Windows SDK의 fxc.exe, Windows tar.exe가 필요합니다. 프로젝트 루트에서 `.\build.cmd`를 실행하면 셰이더와 DLL을 빌드하고 ON, OFF, RANDOM 테스트를 통과한 후 전체 ZIP과 업데이트 ZIP을 만듭니다. `.\build.cmd compile`은 빌드만 합니다.
 

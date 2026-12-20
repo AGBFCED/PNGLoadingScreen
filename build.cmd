@@ -26,13 +26,15 @@ build\Tests.exe off
 if errorlevel 1 goto fail
 build\Tests.exe legacy
 if errorlevel 1 goto fail
+build\Tests.exe proxy
+if errorlevel 1 goto fail
 build\Tests.exe random
 if errorlevel 1 goto fail
 xcopy package\SKSE dist\PNGLoadingScreen\SKSE /I /Y /E >nul
 if errorlevel 1 goto fail
-tar.exe -acf dist\PNGLoadingScreen-Steam-1.5.97-1.6.1170-v0.10.0.zip -C dist\PNGLoadingScreen SKSE/Plugins/PNGLoadingScreen.dll SKSE/Plugins/PNGLoadingScreen.ini SKSE/Plugins/PNGLoadingScreen/Tooltips.xml SKSE/Plugins/PNGLoadingScreen/Images/QHD/README.txt SKSE/Plugins/PNGLoadingScreen/Images/FHD/README.txt
+tar.exe -acf dist\PNGLoadingScreen-Steam-1.5.97-1.6.1170-v0.10.1.zip -C dist\PNGLoadingScreen SKSE/Plugins/PNGLoadingScreen.dll SKSE/Plugins/PNGLoadingScreen.ini SKSE/Plugins/PNGLoadingScreen/Tooltips.xml SKSE/Plugins/PNGLoadingScreen/Images/QHD/README.txt SKSE/Plugins/PNGLoadingScreen/Images/FHD/README.txt
 if errorlevel 1 goto fail
-tar.exe -acf dist\PNGLoadingScreen-Steam-1.5.97-1.6.1170-v0.10.0-Update.zip -C dist\PNGLoadingScreen SKSE/Plugins/PNGLoadingScreen.dll
+tar.exe -acf dist\PNGLoadingScreen-Steam-1.5.97-1.6.1170-v0.10.1-Update.zip -C dist\PNGLoadingScreen SKSE/Plugins/PNGLoadingScreen.dll
 if errorlevel 1 goto fail
 :success
 popd

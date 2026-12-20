@@ -43,7 +43,7 @@ void startLog() {
     logPath = dir / LR"(My Games\Skyrim Special Edition\SKSE\PNGLoadingScreen.log)";
     FILE* out = nullptr;
     if (!_wfopen_s(&out, logPath.c_str(), L"wb") && out) std::fclose(out);
-    log("PNGLoadingScreen 0.10.0 / Steam %s", runtimeInfo->version);
+    log("PNGLoadingScreen 0.10.1 / Steam %s", runtimeInfo->version);
 }
 
 // Install only if the slot is unchanged. Chain earlier menu hooks.
@@ -92,6 +92,9 @@ struct Player final : se::Sink {
     Image gifStart;
     uint64_t lastDraw = 0;
     Target previous{};
+    Background::Observation lastObserved{};
+    unsigned observedChanges = 0;
+    std::atomic<uint64_t> skippedUi{0};
     enum class Prefetch { idle, busy, ready };
     std::atomic<Prefetch> state{Prefetch::idle};
     Image pending;
@@ -113,6 +116,7 @@ struct Player final : se::Sink {
             if (event->opening) log("Loading Menu open");
             else {
                 animation.stop();
+                if (background.uiCopy) log("UI-copy skipped frames: %llu", skippedUi.exchange(0));
                 log("Loading Menu closed. Background draws: %llu. Native tip writes: %llu, matching reads: %llu",
                     frames.exchange(0), writes.exchange(0), verified.exchange(0));
                 ++sequence;
@@ -158,7 +162,7 @@ struct Player final : se::Sink {
         return true;
     }
 
-    bool initialize(IDXGISwapChain* swap, const Options& options, const se::Addresses& game) {
+    bool initialize(IDXGISwapChain* swap, const Options& options, const se::Addresses& game, bool upscaler) {
         rendering = options.rendering;
         log("Native tooltips only. Legacy TooltipRenderer ignored.");
         invokeValue = reinterpret_cast<se::InvokeValue>(
@@ -173,12 +177,13 @@ struct Player final : se::Sink {
         files = findImages(options.directory());
         const bool available = editor.connect(GetModuleHandleW(L"SKSEMenuFramework.dll"));
         if (files.empty() && !available) { log("No PNG/GIF in slots 001..1000. Original loading menu retained."); return false; }
-        if (!background.initialize(swap, options.qhd)) {
+        if (!background.initialize(swap, options.qhd, upscaler)) {
             log("D3D11 initialization failed.");
             return false;
         }
         auto size = background.internal;
-        if (!background.canScale) log("Direct-copy mode. Scaling via WIC.");
+        if (background.uiCopy) log("UI-copy: WIC output, single color target, no proxy fallback.");
+        else if (!background.canScale) log("Direct-copy mode. Scaling via WIC.");
         log("Swap chain %ux%u format %u. Image %ux%u. Candidates: %zu",
             size.width, size.height, unsigned(size.format), background.source.width,
             background.source.height, files.size());
@@ -287,10 +292,24 @@ struct Player final : se::Sink {
                 return;
             }
             auto surface = background.destination();
+            // Menu events can arrive while inspecting the upscaler's attachments.
+            if (!inSession.load() || !open.load() || sequence.load() != id) return;
             const bool painted = background.paint(surface, layout);
+            if (background.uiCopy) {
+                if (!painted) ++skippedUi;
+                if (first) observedChanges = 0;
+                const auto& o = background.observed;
+                if (observedChanges < 6 && (first || o != lastObserved)) {
+                    log("UI-copy %s: %ux%u fmt=%u bind=0x%x misc=0x%x colors=%u depth=%d viewport=%d",
+                        painted ? "accepted" : "skipped", o.width, o.height, o.format, o.bind, o.misc,
+                        o.targets, int(o.depth), int(o.fullscreen));
+                    lastObserved = o;
+                    ++observedChanges;
+                }
+            }
             if (painted) ++frames;
             syncTip(menu, id, painted ? selectedTip : nullptr);
-            if (first || previous != surface.size) {
+            if (first || (painted && previous != surface.size)) {
                 if (background.canScale) {
                     const auto p = layout.place(surface.size, background.content.width, background.content.height);
                     log("Image fit=%s, rectangle x=%u y=%u %ux%u", layout.fit ? "ON" : "OFF",
@@ -300,7 +319,8 @@ struct Player final : se::Sink {
                 log("%s %s before UI. Target %ux%u format %u (%s), menu event %s",
                     painted ? "Drew" : "Failed to draw", current.filename().u8string().c_str(),
                     previous.width, previous.height, unsigned(previous.format),
-                    surface.bound ? "bound" : "swap chain", open.load() ? "received" : "pending");
+                    surface.bound ? "bound" : background.uiCopy ? "no UI target" : "swap chain",
+                    open.load() ? "received" : "pending");
             }
             if (first) prefetch();
         } catch (...) { log("Background unavailable. Drawing original loading UI."); }
@@ -315,10 +335,11 @@ void onDisplay(void* menu) {
 }
 
 bool activate(IDXGISwapChain* chain, const Options& options, void* dispatcher,
-              se::Register subscribe, se::Screens* screens, void** menuTable, const se::Addresses& game) {
+              se::Register subscribe, se::Screens* screens, void** menuTable, const se::Addresses& game,
+              bool upscaler) {
     if (!options.enabled || !chain || !dispatcher || !subscribe || active.load()) return false;
     auto player = std::make_unique<Player>();
-    if (!player->initialize(chain, options, game)) return false;
+    if (!player->initialize(chain, options, game, upscaler)) return false;
     auto original = reinterpret_cast<Display>(menuTable[6]);
     if (!install(menuTable + 6, original, onDisplay, displayOriginal)) return false;
     auto instance = player.release();
@@ -359,9 +380,10 @@ void message(se::Message* msg) noexcept {
         if (!len || len >= 32768) return;
         auto options = readOptions(fs::path(exe).parent_path() / L"Data");
         log("Folder: %s", options.directory().u8string().c_str());
+        const bool upscaler = GetModuleHandleW(L"SkyrimUpscaler.dll") != nullptr;
         log("Detected: SSEDisplayTweaks=%d SkyrimUpscaler=%d LoadingMenuOverhaul=%d",
             GetModuleHandleW(L"SSEDisplayTweaks.dll") != nullptr,
-            GetModuleHandleW(L"SkyrimUpscaler.dll") != nullptr,
+            upscaler,
             GetModuleHandleW(L"LoadingMenuOverhaul.dll") != nullptr);
         const auto base = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
         const auto& game = *runtimeInfo;
@@ -388,7 +410,7 @@ void message(se::Message* msg) noexcept {
         auto data = *reinterpret_cast<std::byte**>(base + game.dataHandler);
         auto screens = data ? reinterpret_cast<se::Screens*>(data + 0x10 + 81 * sizeof(se::Screens)) : nullptr;
         bool ok = activate(swap, options, manager ? manager + 8 : nullptr,
-                           reinterpret_cast<se::Register>(base + game.addSink), screens, table, game);
+                           reinterpret_cast<se::Register>(base + game.addSink), screens, table, game, upscaler);
         log(ok ? "Active." : "Inactive. Check folder, PNG format and renderer.");
     } catch (const std::exception& ex) { log("Initialization error: %s", ex.what()); }
       catch (...) { log("Initialization error."); }

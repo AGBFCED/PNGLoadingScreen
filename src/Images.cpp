@@ -132,20 +132,27 @@ Placement GifLayout::place(Target out, UINT w, UINT h) const {
 }
 
 static Image resize(IWICImagingFactory* wic, IWICBitmapSource* frame, const fs::path& file, Target target,
-                    GifLayout layout = {}) {
+                    GifLayout layout = {}, bool regionOnly = false) {
     UINT w = 0, h = 0;
     if (FAILED(frame->GetSize(&w, &h)) || !w || !h || w > 16384 || h > 16384 ||
         uint64_t(w) * h > 33554432) return {};
     ComPtr<IWICFormatConverter> converter;
     ComPtr<IWICBitmapScaler> scaler;
-    const auto [width, height, format] = target;
-    const auto [x, y, dw, dh] = layout.place(target, w, h);
+    auto [width, height, format] = target;
+    const auto rect = layout.place(target, w, h);
+    auto [x, y, dw, dh] = rect;
+    if (regionOnly) {
+        width = dw;
+        height = dh;
+        x = y = 0;
+    }
     if (FAILED(wic->CreateFormatConverter(&converter)) ||
         FAILED(converter->Initialize(frame, GUID_WICPixelFormat32bppPBGRA,
                 WICBitmapDitherTypeNone, nullptr, 0, WICBitmapPaletteTypeCustom)) ||
         FAILED(wic->CreateBitmapScaler(&scaler)) ||
         FAILED(scaler->Initialize(converter.Get(), dw, dh, WICBitmapInterpolationModeFant))) return {};
     Image image{file, target, {}};
+    if (regionOnly) image.patch = rect;
     image.pixels.resize(size_t(width) * height);
     const UINT offset = y * width + x;
     // A right-aligned subrectangle may not have a whole stride after its last row.
@@ -233,7 +240,7 @@ struct GifReader::Impl {
         return true;
     }
 
-    Image next() {
+    Image next(bool regionOnly) {
         ComPtr<IWICBitmapFrameDecode> frame;
         ComPtr<IWICMetadataQueryReader> info;
         ComPtr<IWICFormatConverter> rgba;
@@ -267,7 +274,7 @@ struct GifReader::Impl {
             ComPtr<IWICBitmap> bitmap;
             if (FAILED(wic->CreateBitmapFromMemory(width, height, GUID_WICPixelFormat32bppRGBA,
                     width * 4, width * height * 4, reinterpret_cast<BYTE*>(canvas.data()), &bitmap))) return {};
-            result = resize(wic.Get(), bitmap.Get(), file, target, layout);
+            result = resize(wic.Get(), bitmap.Get(), file, target, layout, regionOnly);
         }
         // Delays are in hundredths of a second. Keep zero-delay GIFs from busy-looping.
         if (count > 1) result.delayMs = ticks ? std::max(20u, ticks * 10u) : 100u;
@@ -285,11 +292,12 @@ GifReader::GifReader(const fs::path& file, Target target, bool nativeGif, GifLay
     if (!impl->init(file, target, nativeGif)) impl.reset();
 }
 GifReader::~GifReader() = default;
-Image GifReader::next() { return impl ? impl->next() : Image{}; }
+Image GifReader::next(bool regionOnly) { return impl ? impl->next(regionOnly) : Image{}; }
 
 ComPtr<ID3D11Texture2D> Image::upload(ID3D11Device* device) const {
     ComPtr<ID3D11Texture2D> texture;
-    if (!device || !target.supported() || pixels.size() != size_t(target.width) * target.height) return {};
+    if (!device || patch != Placement{} || !target.supported() ||
+        pixels.size() != size_t(target.width) * target.height) return {};
     D3D11_TEXTURE2D_DESC desc{};
     desc.Width = target.width;
     desc.Height = target.height;
