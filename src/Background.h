@@ -19,6 +19,26 @@ inline Target describe(ID3D11Texture2D* buffer) {
     return {d.Width, d.Height, d.Format};
 }
 
+// The swap chain may expose a low-resolution proxy, while the UI uses the
+// full game window. A legacy INI override only affects that upscaler case.
+inline Target outputSize(Target internal, bool upscaler, Output mode, Target window) {
+    if (!upscaler) return internal;
+    if (mode == Output::qhd) window = {2560,1440,DXGI_FORMAT_R8G8B8A8_UNORM};
+    if (mode == Output::fhd) window = {1920,1080,DXGI_FORMAT_R8G8B8A8_UNORM};
+    if (window.supported() && internal.format == window.format &&
+        window.width > internal.width && window.height > internal.height) return window;
+    return internal;
+}
+
+inline Target windowSize(IDXGISwapChain* swap) {
+    DXGI_SWAP_CHAIN_DESC d{};
+    RECT area{};
+    if (swap && SUCCEEDED(swap->GetDesc(&d)) && d.OutputWindow &&
+        GetClientRect(d.OutputWindow,&area) && area.right > 0 && area.bottom > 0)
+        return {UINT(area.right),UINT(area.bottom),DXGI_FORMAT_R8G8B8A8_UNORM};
+    return {};
+}
+
 struct Background {
     IDXGISwapChain* chain{};
     ComPtr<ID3D11Device> device;
@@ -31,28 +51,51 @@ struct Background {
     Target source{}, internal{}, content{};
     bool canScale = false;
     bool uiCopy = false;
+    // Limit outstanding copies on the shared upscaler output. Keep queries
+    // across menu closes: an old frame may still be on the GPU. Only the
+    // display callback uses these counters; the menu event thread never waits.
+    static constexpr unsigned queueLimit = 4;
+    ComPtr<ID3D11Query> completion[queueLimit];
+    unsigned submitted = 0, cursor = 0;
+
+    HRESULT frameStatus() {
+        auto status = device->GetDeviceRemovedReason();
+        if (FAILED(status) || submitted < queueLimit) return status;
+        // A single non-flushing poll. On S_FALSE leave the game to present
+        // and retry next frame without adding another upload or copy.
+        return context->GetData(completion[cursor].Get(), nullptr, 0, D3D11_ASYNC_GETDATA_DONOTFLUSH);
+    }
+    void markSubmitted() {
+        if (!completion[cursor]) return;
+        context->End(completion[cursor].Get());
+        cursor = (cursor + 1) % queueLimit;
+        if (submitted < queueLimit) ++submitted;
+    }
     struct Observation {
         UINT width{}, height{}, format{}, bind{}, misc{}, targets{};
         bool depth{}, fullscreen{};
         bool operator==(const Observation&) const = default;
     } observed{};
 
-    bool initialize(IDXGISwapChain* swap, bool qhd, bool upscaler = false) {
+    bool initialize(IDXGISwapChain* swap, Output mode, bool upscaler = false) {
         chain = swap;
-        source = qhd ? Target{2560, 1440, DXGI_FORMAT_R8G8B8A8_UNORM}
-                     : Target{1920, 1080, DXGI_FORMAT_R8G8B8A8_UNORM};
         ComPtr<ID3D11Texture2D> buffer;
         if (FAILED(chain->GetDevice(IID_PPV_ARGS(&device))) ||
             FAILED(chain->GetBuffer(0, IID_PPV_ARGS(&buffer)))) return false;
         internal = describe(buffer.Get());
         if (!internal.width) return false;
+        source = outputSize(internal,upscaler,mode,upscaler && mode == Output::automatic ? windowSize(swap) : Target{});
         device->GetImmediateContext(&context);
         if (!context) return false;
         // Work around SkyrimUpscaler's low-resolution proxy. Let WIC compose
         // at the selected output size. No game shaders or command lists here.
-        uiCopy = upscaler && internal.width < source.width && internal.height < source.height &&
-                 internal.format == source.format;
-        if (uiCopy) return true;
+        uiCopy = source != internal;
+        if (uiCopy) {
+            D3D11_QUERY_DESC q{D3D11_QUERY_EVENT,0};
+            for (auto& event : completion)
+                if (FAILED(device->CreateQuery(&q,&event))) return false;
+            return true;
+        }
         D3D11_SAMPLER_DESC desc{};
         desc.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
         desc.AddressU = desc.AddressV = desc.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
@@ -64,9 +107,7 @@ struct Background {
             SUCCEEDED(device->CreatePixelShader(backgroundPS, sizeof backgroundPS, nullptr, &pixel)) &&
             SUCCEEDED(device->CreateSamplerState(&desc, &sampler));
         // A single-threaded D3D device may not expose deferred contexts.
-        // Keep the selected folder, but let WIC size the image for direct copy.
-        if (!canScale) source = internal;
-        return source.supported();
+        return canScale || source.supported();
     }
 
     bool upload(const Image& image) {

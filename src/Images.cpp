@@ -71,9 +71,10 @@ Options parseIni(const std::string& text) {
             out.customScreenChance = chance;
         }
         if (!_stricmp(key.c_str(), "Resolution")) {
-            if (!_stricmp(value.c_str(), "QHD")) out.qhd = true;
-            else if (!_stricmp(value.c_str(), "FHD")) out.qhd = false;
-            else throw std::runtime_error("Resolution must be QHD or FHD");
+            if (!_stricmp(value.c_str(), "AUTO")) out.output = Output::automatic;
+            else if (!_stricmp(value.c_str(), "QHD")) out.output = Output::qhd;
+            else if (!_stricmp(value.c_str(), "FHD")) out.output = Output::fhd;
+            else throw std::runtime_error("Resolution must be AUTO, QHD or FHD");
         }
         if (!_stricmp(key.c_str(), "ImageDirectory")) {
             if (value.size() >= 2 && value.front() == '"' && value.back() == '"')
@@ -85,8 +86,7 @@ Options parseIni(const std::string& text) {
     return out;
 }
 
-std::vector<fs::path> findImages(const fs::path& folder) {
-    std::vector<fs::path> slots(maxSlot);
+static void scanFolder(const fs::path& folder, std::vector<fs::path>& slots) {
     std::error_code ec;
     for (fs::directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec)) {
         const auto name = it->path().filename().wstring();
@@ -95,10 +95,20 @@ std::vector<fs::path> findImages(const fs::path& folder) {
         bool gif = !_wcsicmp(extension, L".gif");
         if (!gif && _wcsicmp(extension, L".png")) continue;
         const int n = slotNumber(std::wstring_view(name).substr(0, name.size()-4));
-        if (!n || (gif && !slots[n - 1].empty())) continue;
+        if (!n) continue;
+        const auto& existing = slots[n-1];
+        if (!existing.empty() && (gif || existing.parent_path() != it->path().parent_path())) continue;
         std::error_code err;
         if (fs::is_regular_file(it->symlink_status(err))) slots[n - 1] = it->path();
     }
+}
+
+std::vector<fs::path> findImages(const fs::path& folder, Output preferred) {
+    std::vector<fs::path> slots(maxSlot);
+    // Keep one slot per ID. Never move MO2-managed files. Old directories only fill gaps.
+    scanFolder(folder, slots);
+    scanFolder(folder / (preferred == Output::fhd ? L"FHD" : L"QHD"), slots);
+    scanFolder(folder / (preferred == Output::fhd ? L"QHD" : L"FHD"), slots);
     std::vector<fs::path> files;
     for (auto& path : slots) if (!path.empty()) files.push_back(std::move(path));
     return files;

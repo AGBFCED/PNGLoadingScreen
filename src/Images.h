@@ -16,6 +16,7 @@ using Microsoft::WRL::ComPtr;
 enum class Rendering { minimize, full, random };
 
 inline constexpr int maxSlot = 1000;
+inline constexpr int minGifSpeed = 10, maxGifSpeed = 400;
 // Keep existing three-digit IDs. Only the last slot needs a fourth digit.
 constexpr int slotNumber(std::wstring_view s) noexcept {
     if (s.size() != 3 && s.size() != 4) return 0;
@@ -33,19 +34,20 @@ inline std::string slotName(int n) {
     return digits;
 }
 
+enum class Output { automatic, qhd, fhd };
+
 struct Options {
     bool enabled = true;
     Rendering rendering = Rendering::minimize;
     int customScreenChance = 50;
-    bool qhd = true;
+    Output output = Output::automatic;
     fs::path folder = LR"(SKSE\Plugins\PNGLoadingScreen\Images)";
     fs::path tooltipFile;
     fs::path iniFile;
-    fs::path directory() const { return folder / (qhd ? L"QHD" : L"FHD"); }
 };
 Options readOptions(const fs::path& data);
 Options parseIni(const std::string& text);
-std::vector<fs::path> findImages(const fs::path& folder);
+std::vector<fs::path> findImages(const fs::path& folder, Output preferred = Output::automatic);
 
 struct Target {
     UINT width, height;

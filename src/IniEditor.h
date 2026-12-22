@@ -58,7 +58,7 @@ struct IniEditor : SettingsFile {
             {"MinimizeRendering",draft.rendering == Rendering::random ? "RANDOM" :
                                  draft.rendering == Rendering::minimize ? "ON" : "OFF"},
             {"CustomScreenChance",std::to_string(draft.customScreenChance)},
-            {"Resolution",draft.qhd ? "QHD" : "FHD"},
+            {"Resolution",draft.output == Output::automatic ? "AUTO" : draft.output == Output::qhd ? "QHD" : "FHD"},
             {"ImageDirectory","\"" + folder + "\""}
         };
         std::string_view raw = original ? std::string_view(*original) : std::string_view{};
@@ -107,7 +107,7 @@ struct IniEditor : SettingsFile {
             if (!valid(folder)) { status = "이미지 폴더 경로를 확인하세요."; return; }
             auto bytes = updated(folder);
             auto check = parseIni(bytes);
-            if (check.enabled != draft.enabled || check.qhd != draft.qhd ||
+            if (check.enabled != draft.enabled || check.output != draft.output ||
                 check.rendering != draft.rendering || check.customScreenChance != draft.customScreenChance ||
                 utf8(check.folder) != folder) {
                 status = "INI 검증에 실패했습니다. 원본을 유지합니다.";
@@ -121,7 +121,7 @@ struct IniEditor : SettingsFile {
             bool sameModelMode = (startup.rendering == Rendering::minimize) ==
                                  (draft.rendering == Rendering::minimize);
             auto data = path.parent_path().parent_path().parent_path();
-            bool live = startup.enabled && draft.enabled && sameModelMode && draft.qhd == startup.qhd &&
+            bool live = startup.enabled && draft.enabled && sameModelMode && draft.output == startup.output &&
                         (data / draft.folder).lexically_normal() == startup.folder;
             // When a restart-only change is pending keep the current session coherent.
             nextMode.store(live ? (draft.rendering == Rendering::random ? 101 : 0) + draft.customScreenChance : -1);
@@ -148,7 +148,8 @@ struct IniEditor : SettingsFile {
             change();
         }
         ui.label(mode == 2 ? "게임 화면과 커스텀 화면을 로딩마다 선택합니다." :
-                             "항상 커스텀 배경을 사용합니다.");
+                             mode == 0 ? "3D 모델을 끕니다. 배경을 그리지 못하면 UI만 보일 수 있습니다." :
+                             "커스텀 배경을 표시하고 기존 3D 모델 처리도 유지합니다.");
         ui.disable(mode != 2);
         if (ui.slider("커스텀 화면 확률",&draft.customScreenChance,0,100,"%d%%",0)) {
             draft.customScreenChance = std::clamp(draft.customScreenChance,0,100);
@@ -157,15 +158,15 @@ struct IniEditor : SettingsFile {
         ui.enable();
         ui.label("이미지별 툴팁 확률은 XML 이미지 편집에서 조절합니다.");
         ui.separator();
-        int resolution = draft.qhd ? 0 : 1;
-        if (ui.combo("출력 해상도",&resolution,"QHD  2560 x 1440\0FHD  1920 x 1080\0",2)) {
-            draft.qhd = resolution == 0;
+        int resolution = static_cast<int>(draft.output);
+        if (ui.combo("업스케일러 출력 보정",&resolution,"자동 (권장)\0QHD  2560 x 1440\0FHD  1920 x 1080\0",3)) {
+            draft.output = static_cast<Output>(resolution);
             change();
         }
-        ui.label("이미지 상위 폴더   (Data 기준 또는 절대 경로)");
+        ui.label("이미지 폴더   (Data 기준 또는 절대 경로)");
         ui.width(-1);
         if (ui.inputText("##directory",directory.data(),directory.size(),0,nullptr,nullptr)) change();
-        ui.label(draft.qhd ? "이 경로 아래의 QHD 폴더를 사용합니다." : "이 경로 아래의 FHD 폴더를 사용합니다.");
+        ui.label("해상도와 관계없이 이 폴더에 001.png ~ 1000.gif를 넣으세요.");
         ui.separator();
         ui.label("OFF와 RANDOM 간 전환 및 화면 확률은 다음 로딩부터 적용됩니다. 모드 활성화, ON 모드 전환 및 해제, 해상도나 경로 변경은 게임 재시작이 필요합니다.");
         ui.disable(!dirty);

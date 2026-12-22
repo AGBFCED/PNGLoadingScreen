@@ -14,6 +14,7 @@ struct Tooltips {
         int chance = 0;
         std::vector<std::string> lines;
         GifLayout layout;
+        int speed = 100;
         bool defined = false;
         bool inherited = true;
         unsigned ordinal = 0;
@@ -22,10 +23,11 @@ struct Tooltips {
     std::vector<Entry> entries = std::vector<Entry>(maxSlot + 1);
     unsigned configured = 0;
     unsigned ignored = 0;
-    unsigned invalidLayouts = 0;
+    unsigned invalidLayouts = 0, invalidSpeeds = 0;
     int defaultChance = 100;
     bool duplicates = false;
     bool readXml(std::string_view xml) noexcept;
+    int speedFor(const fs::path& file) const;
     GifLayout layoutFor(const fs::path& file) const;
     bool load(const fs::path& path) noexcept;
     const char* pick(const fs::path& file, std::mt19937& rng, Roll* result = nullptr) const;

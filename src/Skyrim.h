@@ -7,7 +7,7 @@ namespace se {
 using u32 = std::uint32_t;
 constexpr u32 runtime = 0x01050610;
 constexpr u32 aeRuntime = 0x01064920;
-constexpr u32 pluginVersion = 0x00000A01;
+constexpr u32 pluginVersion = 0x00000B00;
 
 // SKSEPluginVersionData v1, explicit runtime list, no version-independent flags.
 struct VersionData {

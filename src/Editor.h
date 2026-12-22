@@ -105,7 +105,7 @@ struct Preview {
     }
     void load(const fs::path& file, Target screen) {
         clear();
-        if (!device) return;
+        if (!device || FAILED(device->GetDeviceRemovedReason())) return;
         auto first = decode(file,screen,true,GifLayout{false});
         texture = first.upload(device.Get());
         if (!texture || FAILED(device->CreateShaderResourceView(texture.Get(),nullptr,&resource))) return;
@@ -114,10 +114,11 @@ struct Preview {
         lastTick = GetTickCount64();
         animated = first.delayMs && animation.start(first,screen,true,lastTick,{},true);
     }
-    void tick() {
+    void tick(int speed) {
+        if (resource && FAILED(device->GetDeviceRemovedReason())) { clear(); return; }
         if (!animated || paused || !resource || !context) return;
         lastTick = GetTickCount64();
-        auto frame = animation.poll(lastTick);
+        auto frame = animation.poll(lastTick,speed);
         if (frame.target == size && frame.pixels.size() == size_t(size.width)*size.height)
             context->UpdateSubresource(texture.Get(),0,nullptr,frame.pixels.data(),size.width*4,0);
     }
@@ -192,10 +193,12 @@ struct Editor {
         bool valid = false;
         try { valid = xml.open(options.tooltipFile); }
         catch (...) { xml.tips = {}; }
-        files = findImages(options.directory());
+        files = findImages(options.folder,options.output);
         names.clear();
         int selected = 0;
         for (int i=0; i<int(files.size()); ++i) {
+            if (files[i].parent_path() == options.folder / L"QHD") names += "[QHD] ";
+            if (files[i].parent_path() == options.folder / L"FHD") names += "[FHD] ";
             names += files[i].filename().string();
             names += '\0';
             if (slotNumber(files[i].stem().native()) == previous) selected = i;
@@ -245,8 +248,8 @@ struct Editor {
     void picture() {
         if (preview.animated && !preview.paused && GetTickCount64() - preview.lastTick > 9000)
             preview.load(files[index],screen);
+        preview.tick(draft.speed);
         if (!preview.resource) { ui.label("미리보기를 불러오지 못했습니다."); return; }
-        preview.tick();
         auto size = preview.size;
         auto& l = draft.layout;
         auto rect = l.place(screen,size.width,size.height);
@@ -285,6 +288,17 @@ struct Editor {
 
     void settings() {
         auto& l = draft.layout;
+        if (slot && !_wcsicmp(files[index].extension().c_str(),L".gif")) {
+            ui.label("이 GIF의 재생 속도");
+            ui.width(-1);
+            if (ui.slider("##gifSpeed",&draft.speed,minGifSpeed,maxGifSpeed,"%d%%",0)) {
+                draft.speed = std::clamp(draft.speed,minGifSpeed,maxGifSpeed);
+                changed();
+            }
+            if (ui.button("원래 속도 (100%)",{})) { draft.speed = 100; changed(); }
+            ui.label("50%는 절반 속도, 200%는 두 배 속도입니다.");
+            ui.separator();
+        }
         if (ui.checkbox("화면 맞춤",&l.fit)) changed();
         ui.next();
         if (ui.button("배치 초기화",{})) { l = {}; changed(); }
@@ -354,7 +368,7 @@ struct Editor {
         if (reopen && !dirty) refresh(false);
         else if (reopen && slot) preview.load(files[index],screen);
         char title[120];
-        std::snprintf(title,sizeof(title),"%s   %u x %u     |     %zu%s",options.qhd ? "QHD" : "FHD",
+        std::snprintf(title,sizeof(title),"%s   %u x %u     |     %zu%s","출력",
                       screen.width,screen.height,files.size(),"개 파일");
         ui.label(title);
         if (!options.enabled) ui.label("모드가 꺼져 있습니다. INI 설정에서 활성화하고 게임을 다시 시작하세요.");
@@ -421,11 +435,10 @@ struct Editor {
         if (split) ui.endChild();
         ui.pop();
     }
-    void install(const Options& config, ID3D11Device* device, Updates& channel) {
+    void install(const Options& config, ID3D11Device* device, Updates& channel, Target output) {
         options = config;
         updates = &channel;
-        screen = config.qhd ? Target{2560,1440,DXGI_FORMAT_R8G8B8A8_UNORM}
-                            : Target{1920,1080,DXGI_FORMAT_R8G8B8A8_UNORM};
+        screen = output.width && output.height ? output : Target{1920,1080,DXGI_FORMAT_R8G8B8A8_UNORM};
         preview.device = device;
         instance = this;
         using RegisterEvent = int64_t (*)(void(__stdcall*)(int),float);

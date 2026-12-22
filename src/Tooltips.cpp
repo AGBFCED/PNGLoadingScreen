@@ -6,14 +6,14 @@
 
 namespace png {
 namespace {
-int parseChance(std::wstring_view value) {
+int parsePercent(std::wstring_view value, int limit = 100) {
     if (value.empty() || value.size() > 3) return -1;
     int n = 0;
     for (wchar_t c : value) {
         if (c < L'0' || c > L'9') return -1;
         n = n * 10 + (c - L'0');
     }
-    return n <= 100 ? n : -1;
+    return n <= limit ? n : -1;
 }
 
 std::wstring attribute(IXmlReader* reader, const wchar_t* name, std::wstring fallback = {}) {
@@ -83,7 +83,7 @@ bool parse(IXmlReader* r, Tooltips& result) {
             const bool empty = r->IsEmptyElement() != FALSE;
             if (depth == 0 && tag == L"Tooltips") {
                 root = true;
-                defaultChance = parseChance(attribute(r, L"chance", L"100"));
+                defaultChance = parsePercent(attribute(r, L"chance", L"100"));
                 if (defaultChance < 0) return false;
                 result.defaultChance = defaultChance;
             } else if (depth == 1 && tag == L"Image") {
@@ -93,7 +93,7 @@ bool parse(IXmlReader* r, Tooltips& result) {
                 int n = slotNumber(id);
                 bool inherited = r->MoveToAttributeByName(L"chance", nullptr) != S_OK;
                 if (!inherited) r->MoveToElement();
-                int chance = parseChance(attribute(r, L"chance", std::to_wstring(defaultChance)));
+                int chance = parsePercent(attribute(r, L"chance", std::to_wstring(defaultChance)));
                 if (n <= 0 || result.entries[n].defined) {
                     if (n > 0) result.duplicates = true;
                     ++result.ignored;
@@ -103,6 +103,9 @@ bool parse(IXmlReader* r, Tooltips& result) {
                 entry.defined = true;
                 entry.ordinal = ordinal;
                 entry.inherited = inherited;
+                const int speed = parsePercent(attribute(r,L"speed",L"100"),maxGifSpeed);
+                if (speed < minGifSpeed) ++result.invalidSpeeds;
+                else entry.speed = speed;
                 if (!readLayout(r, entry.layout)) {
                     entry.layout = {};
                     ++result.invalidLayouts;
@@ -164,6 +167,12 @@ bool Tooltips::readXml(std::string_view bytes) noexcept {
         *this = std::move(parsed);
         return true;
     } catch (...) { return false; }
+}
+
+int Tooltips::speedFor(const fs::path& file) const {
+    if (_wcsicmp(file.extension().c_str(), L".gif")) return 100;
+    const int n = slotNumber(file.stem().native());
+    return n > 0 ? entries[n].speed : 100;
 }
 
 GifLayout Tooltips::layoutFor(const fs::path& file) const {

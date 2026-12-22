@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- PNG와 GIF, QHD와 FHD가 같은 번호를 공유합니다. 001~999는 세 자리, 1000만 네 자리로 씁니다. -->
+<!-- 모든 화면 크기에서 PNG와 GIF가 같은 번호를 공유합니다. 001~999는 세 자리, 1000만 네 자리로 씁니다. -->
 <!-- chance는 0~100 사이의 정수입니다. 0은 기본 설명, 100은 항상 커스텀 설명입니다. -->
 <!-- Image에 chance가 없으면 Tooltips의 공통 확률을 사용합니다. -->
 <Tooltips chance="100">
@@ -12,6 +12,7 @@
        PNG와 GIF 모두 기본 fit="ON"은 비율을 유지하며 화면에 맞춥니다.
        OFF에서는 scale="100"이 원본 크기입니다. 1~400 사이의 정수를 사용하세요.
        SKSE Menu Framework에서 PNG Loading Screen → XML 이미지 편집으로 수정할 수 있습니다.
+       GIF의 speed는 10~400 사이의 정수입니다. 기본 100, 절반 속도 50, 두 배 속도 200입니다.
        position 선택지
        top-left     top       top-right
        left         center    right
@@ -23,7 +24,7 @@
   <Image id="002" chance="30" fit="ON">
     <Tip>여기에 002번 이미지의 설명을 적으세요.</Tip>
   </Image>
-  <Image id="003" fit="OFF" position="bottom-right" marginRight="80" marginBottom="180">
+  <Image id="003" speed="150" fit="OFF" position="bottom-right" marginRight="80" marginBottom="180">
     <Tip>여기에 003번 GIF의 설명을 적으세요.</Tip>
   </Image>
   <Image id="004" fit="OFF" position="left" margin="40"/>

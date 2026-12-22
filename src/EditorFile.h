@@ -94,6 +94,7 @@ struct EditorFile : SettingsFile {
             tag += " " + std::string(key) + "=\"" + value + "\"";
         };
         if (!entry.inherited) attr("chance", std::to_string(entry.chance));
+        if (entry.speed != 100) attr("speed",std::to_string(entry.speed));
         attr("fit", p.fit ? "ON" : "OFF");
         attr("scale",std::to_string(p.percent));
         attr("position", names[p.position]);
@@ -161,7 +162,7 @@ struct EditorFile : SettingsFile {
             Tooltips checked;
             if (!checked.readXml(bytes) || checked.duplicates) return Save::invalid;
             auto& stored = checked.entries[id];
-            if (!stored.defined || stored.lines != entry.lines || stored.layout != entry.layout ||
+            if (!stored.defined || stored.lines != entry.lines || stored.layout != entry.layout || stored.speed != entry.speed ||
                 stored.chance != (entry.inherited ? checked.defaultChance : entry.chance)) return Save::invalid;
             auto result = commit(std::move(bytes),Tooltips::maxBytes);
             if (result != Save::ok) return result;

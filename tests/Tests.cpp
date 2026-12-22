@@ -207,13 +207,13 @@ void checkExports() {
     se::Interface api{0, se::runtime, 0, 0, [](se::u32 id) -> void* { return id == 5 ? &bus : nullptr; },
                       []() { return 7u; }};
     auto version = reinterpret_cast<const se::VersionData*>(GetProcAddress(dll,"SKSEPlugin_Version"));
-    CHECK(version && version->dataVersion == 1 && version->pluginVersion == 0xA01);
+    CHECK(version && version->dataVersion == 1 && version->pluginVersion == 0xB00);
     CHECK(!std::strcmp(version->name,"PNGLoadingScreen") && !version->independence && !version->independenceEx);
     CHECK(version->compatible[0]==0x01050610 && version->compatible[1]==0x01064920 && !version->compatible[2]);
     api.game = 0x01064920;
-    CHECK(load(&api) && query(&api,&info) && info.version == 0xA01);
+    CHECK(load(&api) && query(&api,&info) && info.version == 0xB00);
     api.game = se::runtime;
-    CHECK(query(&api, &info) && load(&api) && info.infoVersion == 1 && info.version == 0xA01);
+    CHECK(query(&api, &info) && load(&api) && info.infoVersion == 1 && info.version == 0xB00);
     for (auto other : {0u,0x01064921u,0x010649b1u,0x01062800u,0x01070680u}) {
         api.game = other;
         CHECK(!query(&api, &info) && !load(&api));
@@ -260,6 +260,48 @@ void checkCapacity(const fs::path& all) {
     std::puts("PASS: 1000 mixed slots, numeric order, PNG priority, large XML, layout and tip round-trip");
 }
 
+void checkUnified() {
+    const auto root = fs::absolute(L"build/test-data-1000/unified");
+    fs::create_directories(root / "FHD");
+    fs::create_directories(root / "QHD");
+    gifFixture(root / "001.gif");
+    fixture(root / "QHD/001.png");
+    gifFixture(root / "QHD/002.gif");
+    fixture(root / "FHD/002.png");
+    fixture(root / "FHD/003.png");
+    gifFixture(root / "1000.gif");
+    fixture(root / "1000.png");
+    auto files = findImages(root);
+    CHECK(files.size()==4 && files[0]==root/"001.gif" && files[1]==root/"QHD/002.gif");
+    CHECK(files[2]==root/"FHD/003.png" && files[3]==root/"1000.png");
+    CHECK(findImages(root,Output::fhd)[1]==root/"FHD/002.png");
+    Target proxy{1706,960,DXGI_FORMAT_R8G8B8A8_UNORM};
+    Target qhd{2560,1440,proxy.format},fhd{1920,1080,proxy.format};
+    CHECK(outputSize(proxy,true,Output::automatic,qhd)==qhd);
+    CHECK(outputSize(proxy,true,Output::qhd,{})==qhd);
+    CHECK(outputSize(fhd,false,Output::qhd,qhd)==fhd);
+    CHECK(outputSize(proxy,true,Output::automatic,{})==proxy);
+    CHECK(parseIni("[General]\nResolution=AUTO").output==Output::automatic);
+    Tooltips t;
+    CHECK(t.readXml(R"(<Tooltips><Image id="001" speed="10"/><Image id="002" speed="400"/>
+       <Image id="003" speed="9" fit="OFF"/><Image id="004" speed="401"/>
+       <Image id="005" speed="2x" chance="70"><Tip>keep</Tip></Image></Tooltips>)"));
+    CHECK(t.speedFor(L"001.GIF")==10 && t.speedFor(L"001.png")==100 && t.speedFor(L"002.gif")==400);
+    CHECK(t.invalidSpeeds==3 && t.speedFor(L"003.gif")==100 && !t.entries[3].layout.fit);
+    CHECK(t.entries[5].chance==70 && t.entries[5].lines[0]=="keep");
+    FrameClock clock;
+    for (int speed : {10,50,100,200,400}) {
+        clock.start(1000,80);
+        auto end = 1000+8000/speed;
+        CHECK(!clock.ready(end-1,speed) && clock.ready(end,speed));
+        clock.advance(50);
+        CHECK(!clock.ready(end+4999/speed,speed) && clock.ready(end+5000/speed+1,speed));
+    }
+    clock.start(0,80);
+    CHECK(!clock.ready(40,100) && !clock.ready(59,200) && clock.ready(60,200));
+    std::puts("PASS: unified slots, legacy precedence, output selection, per-GIF speed and timing");
+}
+
 Options checkImages(bool minimize) {
     auto data = fs::absolute(L"build/test-data-1000");
     checkGif(data / "gif");
@@ -274,7 +316,7 @@ Options checkImages(bool minimize) {
     ini.close();
     auto opt = readOptions(data);
     checkTips(opt.tooltipFile);
-    CHECK(opt.enabled && opt.rendering == (minimize ? Rendering::minimize : Rendering::full) && opt.directory() == folder);
+    CHECK(opt.enabled && opt.rendering == (minimize ? Rendering::minimize : Rendering::full) && opt.folder == root);
     auto file = folder / L"001.PNG";
     fixture(file);
     fixture(folder / "100.png");
@@ -445,6 +487,7 @@ void bind(MenuAPI& api) {
         return true;
     };
     api.slider = [](const char* id,int* v,int,int,const char*,int) {
+        if (frame==10 && !disabled && !std::strcmp(id,"##gifSpeed")) { *v = 175; return true; }
         if (frame==11 && !disabled) { *v = 88; return true; }
         if (frame!=1 || disabled) return false;
         *v = !std::strcmp(id,"##chance") ? 73 : 200;
@@ -504,11 +547,11 @@ void checkEditor(ID3D11Device* device) {
                       "CustomScreenChance=20\r\nImageDirectory=\".\"\r\nExtra=keep\r\n[Other]\r\nEnabled=OFF\r\n";
     std::ofstream(opt.iniFile,std::ios::binary) << ini;
     opt.folder = readOptions(dir).folder;
-    fs::create_directories(opt.directory());
-    fixture(opt.directory() / "001.png");
-    gifFixture(opt.directory() / "1000.gif");
-    gifFixture(opt.directory() / "001.gif");
-    gifFixture(opt.directory() / "1001.gif");
+    fs::create_directories(opt.folder);
+    fixture(opt.folder / "001.png");
+    gifFixture(opt.folder / "1000.gif");
+    gifFixture(opt.folder / "001.gif");
+    gifFixture(opt.folder / "1001.gif");
     const std::string kept = R"(<Image id="1000" chance="83"><Tip><![CDATA[한글 <Image/>]]></Tip></Image>)";
     std::string original = "\xef\xbb\xbf<Tooltips chance='42'>\n<!-- <Image id='003'/> -->\n" +
         kept + "\n<Image id='001' description='>' />\n</Tooltips>";
@@ -517,7 +560,7 @@ void checkEditor(ID3D11Device* device) {
     static Editor e;
     static Updates updates;
     mockui::bind(e.ui);
-    e.install(opt,device,updates);
+    e.install(opt,device,updates,{2560,1440,DXGI_FORMAT_R8G8B8A8_UNORM});
     CHECK(mockui::callback && mockui::iniCallback && mockui::callback!=mockui::iniCallback);
     mockui::frame = 11;
     mockui::iniCallback();
@@ -538,14 +581,14 @@ void checkEditor(ID3D11Device* device) {
     CHECK(mode==Rendering::full);
     e.ini.draft.rendering=Rendering::minimize;
     e.ini.draft.enabled=false;
-    e.ini.draft.qhd=false;
+    e.ini.draft.output=Output::fhd;
     strcpy_s(e.ini.directory.data(),e.ini.directory.size(),"그림 경로");
     e.ini.save(opt);
     e.ini.apply(mode,chance);
     CHECK(mode==Rendering::full);
     auto saved = readOptions(dir);
-    CHECK(!saved.enabled && !saved.qhd && saved.rendering==Rendering::minimize &&
-          saved.directory()==dir/L"그림 경로/FHD");
+    CHECK(!saved.enabled && saved.output==Output::fhd && saved.rendering==Rendering::minimize &&
+          saved.folder==dir/L"그림 경로");
     auto content = *SettingsFile::read(opt.iniFile);
     CHECK(content.starts_with("\xef\xbb\xbf; 기존 설정") && content.find("Extra=keep\r\n")!=content.npos &&
           content.ends_with("[Other]\r\nEnabled=OFF\r\n"));
@@ -587,6 +630,15 @@ void checkEditor(ID3D11Device* device) {
     CHECK(bytes.find(kept)!=bytes.npos && bytes.find("&lt;테스트&gt;")!=bytes.npos);
     CHECK(bytes.find("<!-- <Image id='003'/> -->")!=bytes.npos);
     CHECK(EditorFile::read(dir / "Tooltips.xml.bak")==original);
+    mockui::frame = 10;
+    mockui::callback();
+    CHECK(e.dirty && e.draft.speed==175 && e.preview.animated);
+    e.save();
+    CHECK(!e.dirty && updates.load()->tips.speedFor(L"1000.GIF")==175);
+    e.refresh(false);
+    CHECK(e.draft.speed==175 && e.draft.chance==83);
+    bytes = *EditorFile::read(opt.tooltipFile);
+    CHECK(bytes.find("speed=\"175\"")!=bytes.npos && e.xml.tips.entries[1].speed==100);
     e.preview.clear();
     EditorFile x;
     CHECK(x.open(opt.tooltipFile));
@@ -686,6 +738,29 @@ void checkProxy(Player& player, Display display, MovieView& view) {
     display(&movie);
     CHECK(player.frames==1 && player.skippedUi==3 && view.rendered=="GIF 설명");
     send("Loading Menu",false);
+    CHECK(bg.submitted == Background::queueLimit && bg.cursor == 1);
+    const auto oldSequence = player.sequence.load();
+    send("Loading Menu",true);
+    const int before = draws;
+    CHECK(!player.renderingFrame.test_and_set());
+    display(&movie);
+    player.renderingFrame.clear();
+    CHECK(draws==before+1 && !player.frames && bg.cursor==1);
+    CHECK(!player.gpuReady(S_FALSE) && player.gpuBusy==1 && player.gpuReady(S_OK));
+    display(&movie);
+    CHECK(player.frames==1 && bg.cursor==2);
+    CHECK(!player.gpuReady(DXGI_ERROR_DEVICE_REMOVED));
+    CHECK(!player.gpuReady(S_OK) && player.gpuFailure==DXGI_ERROR_DEVICE_REMOVED);
+    display(&movie);
+    CHECK(draws==before+3 && player.frames==1 && bg.cursor==2);
+    send("Loading Menu",false);
+    send("Loading Menu",true);
+    CHECK(!player.currentMenu(oldSequence) && !player.gpuBusy);
+    display(&movie);
+    CHECK(draws==before+4 && !player.frames && bg.cursor==2);
+    send("Loading Menu",false);
+    CHECK(player.animation.poll(UINT64_MAX).pixels.empty());
+    std::puts("PASS: GPU query ring, simulated busy/removed device, re-entry and stale menu guard");
     ctx->OMSetRenderTargets(0,nullptr,nullptr);
     std::puts("PASS: 8 first-frame QHD loads, GIF region updates, skip proxy/MRT, UI retry and close");
 }
@@ -698,8 +773,8 @@ void checkRenderer(Options opt, const fs::path& realImage = {}, const fs::path& 
     ComPtr<IDXGIFactory2> factory;
     CHECK(SUCCEEDED(CreateDXGIFactory1(IID_PPV_ARGS(&factory))));
     DXGI_SWAP_CHAIN_DESC1 desc{};
-    desc.Width = opt.qhd ? 1706 : 1920;
-    desc.Height = opt.qhd ? 960 : 1080;
+    desc.Width = opt.output != Output::fhd ? 1706 : 1920;
+    desc.Height = opt.output != Output::fhd ? 960 : 1080;
     desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
     desc.SampleDesc.Count = 1;
     desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
@@ -713,7 +788,7 @@ void checkRenderer(Options opt, const fs::path& realImage = {}, const fs::path& 
     if (realImage.empty()) checkLayouts(fs::absolute(L"build/test-data-1000"),device.Get(),context.Get());
     if (!realImage.empty()) {
         Background bg;
-        CHECK(bg.initialize(chain.Get(), true));
+        CHECK(bg.initialize(chain.Get(), Output::automatic));
         if (!_wcsicmp(realImage.extension().c_str(), L".gif")) {
             for (UINT h : {1440u,1080u}) {
                 const Target size{h * 16 / 9,h,DXGI_FORMAT_R8G8B8A8_UNORM};
@@ -762,7 +837,7 @@ void checkRenderer(Options opt, const fs::path& realImage = {}, const fs::path& 
             Tooltips tips;
             CHECK(tips.load(xml));
             Background outputBg;
-            CHECK(outputBg.initialize(chain.Get(),true,true));
+            CHECK(outputBg.initialize(chain.Get(),Output::qhd,true));
             CHECK(outputBg.upload(decode(realImage,outputBg.source,false,tips.layoutFor(realImage))));
             int slot = std::stoi(realImage.stem().wstring());
             CHECK(slot > 0 && slot <= maxSlot && !tips.entries[slot].lines.empty());
@@ -813,24 +888,25 @@ void checkRenderer(Options opt, const fs::path& realImage = {}, const fs::path& 
     void* originalPresent = slots[8];
     void* originalResize = slots[13];
     auto start = [&](Options options) {
-        return activate(chain.Get(), options, &draws, subscribe, &screens, table, opt.qhd ? se::ae1170 : se::se97,upscaler);
+        return activate(chain.Get(), options, &draws, subscribe, &screens, table, opt.output != Output::fhd ? se::ae1170 : se::se97,upscaler);
     };
     auto invalid = opt;
     invalid.enabled = false;
     CHECK(!start(invalid));
     invalid = opt;
     invalid.folder /= L"invalid";
-    fs::create_directories(invalid.directory());
-    std::ofstream(invalid.directory() / "073.png") << "invalid";
+    fs::create_directories(invalid.folder);
+    std::ofstream(invalid.folder / "073.png") << "invalid";
     CHECK(!start(invalid) && !sink && nif.model);
     CHECK(start(opt) && sink && (nif.model == nullptr) == minimize);
     auto display = reinterpret_cast<Display>(table[6]);
     auto player = active.load();
+    CHECK(player->modelsSuppressed == minimize);
     player->releaseValue = MovieView::release;
     player->invokeValue = MovieView::invoke;
     MovieView view{methods};
     CHECK(slots[8] == originalPresent && slots[13] == originalResize);
-    CHECK(player->background.source.width == (opt.qhd ? 2560u : 1920u));
+    CHECK(player->background.source.width == (upscaler ? 2560u : desc.Width));
     if (upscaler) return checkProxy(*player,display,view);
     send("InventoryMenu", true);
     CHECK(!player->open && !player->frames);
@@ -1007,6 +1083,7 @@ void checkRenderer(Options opt, const fs::path& realImage = {}, const fs::path& 
 
     // Force the selected slot to be animated. Test the background worker, timer,
     // dynamic GPU updates, cancellation, and restart from frame zero.
+    player->tips.entries[17].speed = 200;
     player->pending = decode(fs::absolute(L"build/test-data-1000/gif/017.GIF"), player->background.source, true);
     player->files.clear();
     notifySKSE(se::preLoadGame);
@@ -1019,13 +1096,13 @@ void checkRenderer(Options opt, const fs::path& realImage = {}, const fs::path& 
     CHECK(view.rendered == "default" && !player->verified);
     checkPixels(device.Get(), context.Get(), resized.Get(), false);
     view.ready = true;
-    CHECK(player->gifStart.delayMs == 80 && player->background.content.width == 2);
+    CHECK(player->gifSpeed == 200 && player->gifStart.delayMs == 80 && player->background.content.width == 2);
     CHECK(!player->layout.fit && player->layout.position == 5 && player->layout.right == 80);
     CHECK(player->animation.poll(0).pixels.empty());
     Image next;
     for (int i = 0; i < 200 && next.pixels.empty(); ++i) {
         Sleep(5);
-        next = player->animation.poll(GetTickCount64());
+        next = player->animation.poll(GetTickCount64(),player->gifSpeed);
     }
     CHECK(next.delayMs == 50 && player->background.update(next));
     display(&animated);
@@ -1193,6 +1270,7 @@ int wmain(int argc, wchar_t** argv) {
         return 0;
     }
     CHECK(argc == 2);
+    checkUnified();
     checkExports();
     checkMenuLocator(se::se97);
     checkMenuLocator(se::ae1170);
@@ -1219,9 +1297,10 @@ int wmain(int argc, wchar_t** argv) {
     auto options = checkImages(wcscmp(argv[1], L"off") != 0);
     if (!wcscmp(argv[1], L"proxy")) {
         options.rendering = Rendering::full;
+        options.output = Output::qhd;
         options.folder = fs::absolute(L"build/test-data-1000/proxy");
-        fs::create_directories(options.directory());
-        gifFixture(options.directory()/"017.gif");
+        fs::create_directories(options.folder);
+        gifFixture(options.folder/"017.gif");
         checkRenderer(options,{},{},true);
         return 0;
     }

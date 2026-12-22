@@ -43,7 +43,7 @@ void startLog() {
     logPath = dir / LR"(My Games\Skyrim Special Edition\SKSE\PNGLoadingScreen.log)";
     FILE* out = nullptr;
     if (!_wfopen_s(&out, logPath.c_str(), L"wb") && out) std::fclose(out);
-    log("PNGLoadingScreen 0.10.1 / Steam %s", runtimeInfo->version);
+    log("PNGLoadingScreen 0.11.0-rc1 / Steam %s", runtimeInfo->version);
 }
 
 // Install only if the slot is unchanged. Chain earlier menu hooks.
@@ -86,15 +86,19 @@ struct Player final : se::Sink {
     Fader lastFader = Fader::unknown;
     std::atomic<uint64_t> verified{0}, writes{0};
     // Skyrim may call LoadingMenu::PostDisplay well before the character loads.
-    std::atomic<bool> open{false}, inSession{false};
+    std::atomic<bool> open{false}, inSession{false}, modelsSuppressed{false};
     std::atomic<uint64_t> sequence{1}, frames{0};
     Playback animation;
     Image gifStart;
+    int gifSpeed = 100;
     uint64_t lastDraw = 0;
     Target previous{};
     Background::Observation lastObserved{};
     unsigned observedChanges = 0;
     std::atomic<uint64_t> skippedUi{0};
+    std::atomic<uint64_t> gpuBusy{0};
+    std::atomic_flag renderingFrame = ATOMIC_FLAG_INIT;
+    HRESULT gpuFailure = S_OK;
     enum class Prefetch { idle, busy, ready };
     std::atomic<Prefetch> state{Prefetch::idle};
     Image pending;
@@ -115,11 +119,14 @@ struct Player final : se::Sink {
             if (open.exchange(event->opening) == event->opening) return 0;
             if (event->opening) log("Loading Menu open");
             else {
+                ++sequence;
                 animation.stop();
-                if (background.uiCopy) log("UI-copy skipped frames: %llu", skippedUi.exchange(0));
+                if (inSession && !frames.load() && modelsSuppressed)
+                    log("No custom draw with models suppressed. Check UI-copy and graphics status.");
+                if (background.uiCopy)
+                    log("UI-copy skipped frames: %llu. GPU busy skips: %llu", skippedUi.exchange(0),gpuBusy.exchange(0));
                 log("Loading Menu closed. Background draws: %llu. Native tip writes: %llu, matching reads: %llu",
                     frames.exchange(0), writes.exchange(0), verified.exchange(0));
-                ++sequence;
             }
         }
         return 0;
@@ -158,6 +165,7 @@ struct Player final : se::Sink {
         if (!background.upload(image)) return false;
         current = image.file;
         layout = tips.layoutFor(current);
+        gifSpeed = tips.speedFor(current);
         gifStart = image.delayMs ? std::move(image) : Image{};
         return true;
     }
@@ -171,13 +179,13 @@ struct Player final : se::Sink {
         releaseValue = reinterpret_cast<se::ReleaseValue>(
             reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr)) + game.releaseManaged);
         if (tips.load(options.tooltipFile))
-            log("Tooltips.xml: %u tip slots, %u ignored, %u invalid image layouts.",
-                tips.configured, tips.ignored, tips.invalidLayouts);
+            log("Tooltips.xml: %u tip slots, %u ignored, %u invalid image layouts, %u invalid GIF speeds.",
+                tips.configured, tips.ignored, tips.invalidLayouts,tips.invalidSpeeds);
         else log("Tooltips.xml missing or invalid. Keeping game text.");
-        files = findImages(options.directory());
+        files = findImages(options.folder,options.output);
         const bool available = editor.connect(GetModuleHandleW(L"SKSEMenuFramework.dll"));
         if (files.empty() && !available) { log("No PNG/GIF in slots 001..1000. Original loading menu retained."); return false; }
-        if (!background.initialize(swap, options.qhd, upscaler)) {
+        if (!background.initialize(swap, options.output, upscaler)) {
             log("D3D11 initialization failed.");
             return false;
         }
@@ -249,11 +257,34 @@ struct Player final : se::Sink {
         }
     }
 
+    bool gpuReady(HRESULT status) {
+        if (FAILED(gpuFailure)) return false;
+        if (FAILED(status)) {
+            gpuFailure = status;
+            animation.stop();
+            log("Graphics failure 0x%08X. Custom rendering stopped until restart.", unsigned(status));
+            return false;
+        }
+        if (status == S_OK) return true;
+        if (!gpuBusy.fetch_add(1)) log("GPU copies still pending. Skipping custom work without waiting.");
+        return false;
+    }
+
+    bool currentMenu(uint64_t id) const {
+        return inSession.load() && open.load() && sequence.load() == id;
+    }
+
     void display(void* menu) noexcept {
-        if (!inSession.load() || !open.load()) return;
+        const auto id = sequence.load();
+        if (!currentMenu(id) || renderingFrame.test_and_set()) return;
+        struct ReleaseFrame {
+            std::atomic_flag& flag;
+            ~ReleaseFrame() { flag.clear(); }
+        } release{renderingFrame};
         try {
-            const auto id = sequence.load();
+            if (!currentMenu(id) || FAILED(gpuFailure)) return;
             if (!useCustomScreen(id)) { syncTip(menu, id, nullptr); return; }
+            if (!gpuReady(background.frameStatus()) || !currentMenu(id)) return;
             const bool first = id != lastDraw;
             if (first) {
                 bool changed = false;
@@ -271,6 +302,7 @@ struct Player final : se::Sink {
                     state.store(Prefetch::idle);
                 }
                 if (gifStart.delayMs) {
+                    log("GIF %s speed=%d%%",current.filename().u8string().c_str(),gifSpeed);
                     if (lastDraw && !changed) background.update(gifStart);
                     if (!animation.start(gifStart, background.source, background.canScale, GetTickCount64(), layout))
                         log("GIF worker unavailable. Using first frame.");
@@ -284,17 +316,19 @@ struct Player final : se::Sink {
                         roll.chance, roll.value);
                 else log("Tooltip for %s: game (no configured text)", current.filename().u8string().c_str());
             } else if (gifStart.delayMs) {
-                auto next = animation.poll(GetTickCount64());
+                auto next = animation.poll(GetTickCount64(),gifSpeed);
                 if (!next.pixels.empty()) background.update(next);
             }
-            if (!inSession.load() || !open.load() || sequence.load() != id) {
+            if (!currentMenu(id)) {
                 animation.stop();
                 return;
             }
             auto surface = background.destination();
             // Menu events can arrive while inspecting the upscaler's attachments.
-            if (!inSession.load() || !open.load() || sequence.load() != id) return;
+            if (!currentMenu(id)) return;
             const bool painted = background.paint(surface, layout);
+            if (painted && background.uiCopy) background.markSubmitted();
+            if (!currentMenu(id) || !gpuReady(background.device->GetDeviceRemovedReason())) return;
             if (background.uiCopy) {
                 if (!painted) ++skippedUi;
                 if (first) observedChanges = 0;
@@ -322,7 +356,7 @@ struct Player final : se::Sink {
                     surface.bound ? "bound" : background.uiCopy ? "no UI target" : "swap chain",
                     open.load() ? "received" : "pending");
             }
-            if (first) prefetch();
+            if (first && currentMenu(id)) prefetch();
         } catch (...) { log("Background unavailable. Drawing original loading UI."); }
     }
 };
@@ -346,14 +380,16 @@ bool activate(IDXGISwapChain* chain, const Options& options, void* dispatcher,
     active.store(instance);
     subscribe(dispatcher, instance);
     if (instance->editor.connected) {
-        instance->editor.install(options,instance->background.device.Get(),instance->edits);
+        instance->editor.install(options,instance->background.device.Get(),instance->edits,instance->background.source);
         log("SKSE Menu Framework: INI and XML editors registered.");
     } else log("SKSE Menu Framework absent or incompatible. Editor disabled.");
     log("LoadingMenu hook installed. Native UI enabled. No Present or ResizeBuffers hook.");
     if (instance->files.empty()) log("No usable images. Waiting for a rescan. Original models retained.");
-    else if (options.rendering == Rendering::minimize)
-        log("Minimize ON. Loading NIFs removed: %u", se::suppressModels(screens));
-    else if (options.rendering == Rendering::random)
+    else if (options.rendering == Rendering::minimize) {
+        const auto removed = se::suppressModels(screens);
+        instance->modelsSuppressed = removed > 0;
+        log("Minimize ON. Loading NIFs removed: %u",removed);
+    } else if (options.rendering == Rendering::random)
         log("RANDOM. Custom screen chance=%d%%. Original models unchanged.", options.customScreenChance);
     else log("Minimize OFF. Original models unchanged.");
     return true;
@@ -379,7 +415,7 @@ void message(se::Message* msg) noexcept {
         const DWORD len = GetModuleFileNameW(nullptr, exe, 32768);
         if (!len || len >= 32768) return;
         auto options = readOptions(fs::path(exe).parent_path() / L"Data");
-        log("Folder: %s", options.directory().u8string().c_str());
+        log("Folder: %s", options.folder.u8string().c_str());
         const bool upscaler = GetModuleHandleW(L"SkyrimUpscaler.dll") != nullptr;
         log("Detected: SSEDisplayTweaks=%d SkyrimUpscaler=%d LoadingMenuOverhaul=%d",
             GetModuleHandleW(L"SSEDisplayTweaks.dll") != nullptr,
@@ -401,7 +437,11 @@ void message(se::Message* msg) noexcept {
             ComPtr<ID3D11Device> device;
             if (!Editor::instance && disabledEditor->connect(GetModuleHandleW(L"SKSEMenuFramework.dll"))) {
                 if (swap) swap->GetDevice(IID_PPV_ARGS(&device));
-                disabledEditor->install(options, device.Get(), *unused);
+                auto size = windowSize(swap);
+                ComPtr<ID3D11Texture2D> buffer;
+                if (swap && SUCCEEDED(swap->GetBuffer(0,IID_PPV_ARGS(&buffer))))
+                    size = outputSize(describe(buffer.Get()),upscaler,options.output,size);
+                disabledEditor->install(options, device.Get(), *unused,size);
             }
             log("Disabled. No loading hook installed.");
             return;
