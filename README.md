@@ -1,6 +1,6 @@
 # PNG Loading Screen 0.11.0-rc1
 
-[기획서와 검증 범위](docs/PNGLoadingScreen-v0.11.0-rc1.md) · [공개 테스트판 다운로드](https://github.com/AGBFCED/PNGLoadingScreen/releases/tag/v0.11.0-rc1) · [최신 정식판](https://github.com/AGBFCED/PNGLoadingScreen/releases/latest)
+[전체 기획서](docs/PROJECT-PLAN.ko.md) · [v0.11.0-rc1 변경 기획과 검증](docs/PNGLoadingScreen-v0.11.0-rc1.md) · [공개 테스트판 다운로드](https://github.com/AGBFCED/PNGLoadingScreen/releases/tag/v0.11.0-rc1) · [최신 정식판](https://github.com/AGBFCED/PNGLoadingScreen/releases/latest)
 
 스카이림에서 캐릭터를 불러올 때부터 직접 고른 PNG와 GIF를 로딩 배경으로 표시하는 SKSE 플러그인입니다. 이미지마다 배치와 짧은 이야기, 플레이 팁을 설정할 수 있습니다.
 
